@@ -221,7 +221,7 @@ export function WizardScreen() {
       header={
         <>
           <TopBar title="Buat Laporan Kehilangan" onBack={onBack} />
-          <div className="shrink-0 border-b border-line bg-white px-5 pb-3">
+          <div className="shrink-0 border-b border-line bg-white px-5 py-3">
             <ol className="flex items-center gap-2" aria-label="Langkah">
               {[
                 [1, 'Identitas Barang'],
@@ -405,20 +405,13 @@ export function WizardScreen() {
               )}
             </section>
             <section className="flex flex-col gap-4 rounded-[20px] border border-line bg-white p-4">
-              <Field label="Posisi Gerbong / Titik Terakhir">
-                {(a) => (
-                  <input
-                    {...a}
-                    value={position}
-                    onChange={(e) => {
-                      touch()
-                      setPosition(e.target.value)
-                    }}
-                    placeholder="Gerbong 4 - Rak Atas"
-                    className={inputCls() + ' h-12'}
-                  />
-                )}
-              </Field>
+              <GerbongPositionField
+                value={position}
+                onChange={(val) => {
+                  touch()
+                  setPosition(val)
+                }}
+              />
               <Field
                 label={
                   <span className="inline-flex items-center gap-1">
@@ -502,11 +495,7 @@ export function WizardScreen() {
           const current = picker!
           setErrors((e) => ({ ...e, route: '' }))
           setRoute((r) => ({ ...r, [current]: picked }))
-          if (current === 'from' && !route.to) {
-            setPicker('to')
-          } else {
-            setPicker(null)
-          }
+          setPicker(null)
         }}
       />
 
@@ -640,6 +629,87 @@ export function WizardScreen() {
   )
 }
 
+function parsePositionValue(pos: string): { gerbong: string; detail: string } {
+  const trimmed = (pos || '').trim()
+  if (!trimmed || trimmed.toLowerCase() === 'tidak diketahui') {
+    return { gerbong: '', detail: '' }
+  }
+  const m = trimmed.match(/^Gerbong\s+(1[0-2]|[1-9])(?:\s*-\s*(.*))?$/i)
+  if (m) {
+    return { gerbong: `Gerbong ${m[1]}`, detail: (m[2] ?? '').trim() }
+  }
+  return { gerbong: 'Lainnya', detail: trimmed }
+}
+
+function formatPositionValue(gerbong: string, detail: string): string {
+  if (!gerbong) return ''
+  const d = detail.trim()
+  if (gerbong === 'Lainnya') return d
+  return d ? `${gerbong} - ${d}` : gerbong
+}
+
+export function GerbongPositionField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const parsed = parsePositionValue(value)
+  const [gerbong, setGerbong] = useState(parsed.gerbong)
+  const [detail, setDetail] = useState(parsed.detail)
+
+  useEffect(() => {
+    const next = parsePositionValue(value)
+    setGerbong(next.gerbong)
+    setDetail(next.detail)
+  }, [value])
+
+  return (
+    <div className="flex flex-col gap-3">
+      <Field label="Posisi Gerbong / Titik Terakhir (Opsional)">
+        {(a) => (
+          <select
+            {...a}
+            value={gerbong}
+            onChange={(e) => {
+              const nextG = e.target.value
+              const nextD = nextG ? detail : ''
+              setGerbong(nextG)
+              if (!nextG) setDetail('')
+              onChange(formatPositionValue(nextG, nextD))
+            }}
+            className={inputCls() + ' h-12'}
+          >
+            <option value="">Pilih gerbong (opsional / tidak diketahui)</option>
+            {Array.from({ length: 12 }, (_, i) => `Gerbong ${i + 1}`).map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+            <option value="Lainnya">Area Lain (Peron / Pintu / Stasiun)</option>
+          </select>
+        )}
+      </Field>
+
+      {gerbong !== '' && (
+        <Field
+          label={gerbong === 'Lainnya' ? 'Detail Lokasi (Opsional)' : `Detail Posisi di ${gerbong} (Opsional)`}
+          helper="Opsional — misal: Rak Atas, Kursi Prioritas, atau Dekat Pintu."
+        >
+          {(a) => (
+            <input
+              {...a}
+              value={detail}
+              onChange={(e) => {
+                const nextD = e.target.value
+                setDetail(nextD)
+                onChange(formatPositionValue(gerbong, nextD))
+              }}
+              placeholder={gerbong === 'Lainnya' ? 'Contoh: Peron 2 dekat tangga' : 'Contoh: Rak Atas, Kursi Prioritas'}
+              className={inputCls() + ' h-12'}
+            />
+          )}
+        </Field>
+      )}
+    </div>
+  )
+}
+
 export function WizardSuccess({ id, count = 1 }: { id: string; count?: number }) {
   const { replace, tab } = useApp()
   return (
@@ -678,6 +748,23 @@ export function WizardSuccess({ id, count = 1 }: { id: string; count?: number })
   )
 }
 
+function to12HourParts(hhmm: string): { hour12: number; minute: number; period: 'AM' | 'PM' } {
+  const [hRaw, mRaw] = (hhmm || '').split(':').map(Number)
+  const h24 = Number.isFinite(hRaw) ? Math.min(23, Math.max(0, hRaw)) : 9
+  const minute = Number.isFinite(mRaw) ? Math.min(59, Math.max(0, mRaw)) : 0
+  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM'
+  const hour12 = h24 % 12 === 0 ? 12 : h24 % 12
+  return { hour12, minute, period }
+}
+
+function to24HourStr(hour12: number, minute: number, period: 'AM' | 'PM'): string {
+  const h = Math.min(12, Math.max(1, hour12))
+  const m = Math.min(59, Math.max(0, minute))
+  let h24 = h % 12
+  if (period === 'PM') h24 += 12
+  return `${String(h24).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+}
+
 function IncidentDateTimeSheet({
   open,
   date,
@@ -692,30 +779,66 @@ function IncidentDateTimeSheet({
   onApply: (date: string, time: string) => void
 }) {
   const [draftDate, setDraftDate] = useState(() => date || nowDateStr())
-  const [draftTime, setDraftTime] = useState(() => time || nowTimeStr())
+  const initialParts = to12HourParts(time || nowTimeStr())
+  const [hour12, setHour12] = useState<number>(initialParts.hour12)
+  const [minute, setMinute] = useState<number>(initialParts.minute)
+  const [period, setPeriod] = useState<'AM' | 'PM'>(initialParts.period)
+  const [hourText, setHourText] = useState(() => String(initialParts.hour12).padStart(2, '0'))
+  const [minText, setMinText] = useState(() => String(initialParts.minute).padStart(2, '0'))
   const [viewMonth, setViewMonth] = useState(() => {
     const parsed = parseIndoDate(date || nowDateStr())
     return new Date(parsed.getFullYear(), parsed.getMonth(), 1)
   })
+  const hourListRef = useRef<HTMLDivElement>(null)
+  const minListRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
     const d = date || nowDateStr()
     const t = time || nowTimeStr()
+    const p = to12HourParts(t)
     setDraftDate(d)
-    setDraftTime(t)
+    setHour12(p.hour12)
+    setMinute(p.minute)
+    setPeriod(p.period)
+    setHourText(String(p.hour12).padStart(2, '0'))
+    setMinText(String(p.minute).padStart(2, '0'))
     const parsed = parseIndoDate(d)
     setViewMonth(new Date(parsed.getFullYear(), parsed.getMonth(), 1))
   }, [open, date, time])
 
+  useEffect(() => {
+    if (!open) return
+    const timer = window.setTimeout(() => {
+      const hBtn = hourListRef.current?.querySelector<HTMLButtonElement>(`[data-val="${hour12}"]`)
+      const mBtn = minListRef.current?.querySelector<HTMLButtonElement>(`[data-val="${minute}"]`)
+      hBtn?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      mBtn?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }, 120)
+    return () => window.clearTimeout(timer)
+  }, [open, hour12, minute])
+
+  const draftTime = to24HourStr(hour12, minute, period)
   const today = new Date()
   const todayMid = new Date(today.getFullYear(), today.getMonth(), today.getDate())
 
   const isToday = draftDate === formatIndoDate(todayMid)
   const liveNowTime = nowTimeStr()
   const timeErr = isToday && draftTime && toMin(draftTime) > toMin(liveNowTime)
-    ? `Waktu yang dipilih melewati jam saat ini (${liveNowTime} WIB).`
+    ? `Waktu yang dipilih (${draftTime} WIB) melewati jam saat ini (${liveNowTime} WIB).`
     : ''
+
+  const selectHour = (h: number) => {
+    const clamped = Math.min(12, Math.max(1, h))
+    setHour12(clamped)
+    setHourText(String(clamped).padStart(2, '0'))
+  }
+
+  const selectMinute = (m: number) => {
+    const clamped = Math.min(59, Math.max(0, m))
+    setMinute(clamped)
+    setMinText(String(clamped).padStart(2, '0'))
+  }
 
   // Build Monday-first calendar grid for viewMonth
   const year = viewMonth.getFullYear()
@@ -818,19 +941,141 @@ function IncidentDateTimeSheet({
           </div>
         </div>
 
-      {/* Time Picker */}
+      {/* Time Picker: Ketik / Scroll + AM/PM Buttons */}
       <div className="mt-4">
-        <Field label="Perkiraan Jam (WIB)" error={timeErr}>
-          {(a) => (
-            <input
-              {...a}
-              type="time"
-              value={draftTime}
-              onChange={(e) => setDraftTime(e.target.value)}
-              className={inputCls(!!timeErr) + ' h-12'}
-            />
-          )}
-        </Field>
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-xs font-semibold text-muted">Perkiraan Jam (Ketik atau Scroll)</p>
+          <span className="rounded-full bg-tint px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-primary-dark">
+            {draftTime} WIB
+          </span>
+        </div>
+
+        <div className={cx('rounded-2xl border bg-[#f7fbfd] p-3', timeErr ? 'border-danger bg-danger-soft/30' : 'border-line')}>
+          {/* Direct Type Inputs + AM/PM Segmented Buttons */}
+          <div className="flex items-center gap-2">
+            <div className="flex flex-1 items-center gap-1.5">
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Jam (1-12)"
+                maxLength={2}
+                value={hourText}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 2)
+                  setHourText(digits)
+                  if (digits !== '') {
+                    const n = Number(digits)
+                    if (n >= 1 && n <= 12) setHour12(n)
+                  }
+                }}
+                onBlur={() => selectHour(Number(hourText) || 12)}
+                onWheel={(e) => {
+                  e.preventDefault()
+                  const next = e.deltaY < 0 ? (hour12 === 12 ? 1 : hour12 + 1) : (hour12 === 1 ? 12 : hour12 - 1)
+                  selectHour(next)
+                }}
+                className={inputCls(!!timeErr) + ' h-12 bg-white text-center text-lg font-extrabold tabular-nums'}
+              />
+              <span className="text-lg font-extrabold text-ink" aria-hidden>:</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Menit (00-59)"
+                maxLength={2}
+                value={minText}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => {
+                  const digits = e.target.value.replace(/\D/g, '').slice(0, 2)
+                  setMinText(digits)
+                  if (digits !== '') {
+                    const n = Number(digits)
+                    if (n >= 0 && n <= 59) setMinute(n)
+                  }
+                }}
+                onBlur={() => selectMinute(Number(minText) || 0)}
+                onWheel={(e) => {
+                  e.preventDefault()
+                  const next = e.deltaY < 0 ? (minute === 59 ? 0 : minute + 1) : (minute === 0 ? 59 : minute - 1)
+                  selectMinute(next)
+                }}
+                className={inputCls(!!timeErr) + ' h-12 bg-white text-center text-lg font-extrabold tabular-nums'}
+              />
+            </div>
+
+            {/* Separate clickable AM / PM buttons */}
+            <div role="group" aria-label="Pilih AM atau PM" className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-line bg-white p-1">
+              {(['AM', 'PM'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  aria-pressed={period === p}
+                  onClick={() => setPeriod(p)}
+                  className={cx(
+                    'h-10 rounded-lg px-3 text-xs font-extrabold transition-colors',
+                    period === p ? 'bg-primary text-white shadow-sm' : 'text-muted hover:bg-tint hover:text-ink',
+                  )}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Scrollable Hour & Minute Selector */}
+          <div className="mt-2.5 grid grid-cols-2 gap-2">
+            <div>
+              <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-muted">Jam</p>
+              <div
+                ref={hourListRef}
+                className="flex h-28 flex-col gap-1 overflow-y-auto rounded-xl border border-line bg-white p-1 snap-y lf-noscroll"
+              >
+                {Array.from({ length: 12 }, (_, idx) => idx + 1).map((h) => (
+                  <button
+                    key={h}
+                    type="button"
+                    data-val={h}
+                    onClick={() => selectHour(h)}
+                    className={cx(
+                      'flex h-8 shrink-0 snap-center items-center justify-center rounded-lg text-xs font-bold tabular-nums transition-colors',
+                      hour12 === h ? 'bg-tint text-primary ring-1 ring-primary/40' : 'text-ink hover:bg-canvas/50',
+                    )}
+                  >
+                    {String(h).padStart(2, '0')}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-muted">Menit</p>
+              <div
+                ref={minListRef}
+                className="flex h-28 flex-col gap-1 overflow-y-auto rounded-xl border border-line bg-white p-1 snap-y lf-noscroll"
+              >
+                {Array.from({ length: 60 }, (_, m) => m).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    data-val={m}
+                    onClick={() => selectMinute(m)}
+                    className={cx(
+                      'flex h-8 shrink-0 snap-center items-center justify-center rounded-lg text-xs font-bold tabular-nums transition-colors',
+                      minute === m ? 'bg-tint text-primary ring-1 ring-primary/40' : 'text-ink hover:bg-canvas/50',
+                    )}
+                  >
+                    {String(m).padStart(2, '0')}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {timeErr && (
+          <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger">
+            <AlertCircle className="size-3.5 shrink-0" aria-hidden /> {timeErr}
+          </p>
+        )}
       </div>
     </Sheet>
   )

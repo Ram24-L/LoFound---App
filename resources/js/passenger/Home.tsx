@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ArrowRight, ArrowUpDown, Bell, ChevronRight, Download, FileClock, Search, Share, ShieldCheck, Trash2, User, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, ArrowUpDown, Bell, Check, ChevronDown, ChevronRight, Download, FileClock, Search, Share, ShieldCheck, Trash2, User, X } from 'lucide-react'
 import { STATUS_META, STATIONS } from '../lib/data'
 import { Button, cx, EmptyState, ErrorState, inputCls, Logo, LogoMark, Pill, ProgressRing, RouteConnector, Sheet, Skeleton, useCategories, useCountUp, useToast } from '../lib/ui'
 import { homeApi } from '../lib/api'
@@ -467,6 +467,101 @@ function BentoMetrics({ onHow }: { onHow: () => void }) {
   )
 }
 
+type LineStyle = {
+  label: string
+  shortLabel: string
+  route: string
+  dot: string
+  bg: string
+  text: string
+  border: string
+}
+
+const LINE_META: Record<string, LineStyle> = {
+  'Semua Lin': {
+    label: 'Semua Lin KRL',
+    shortLabel: 'Semua Lin',
+    route: 'Seluruh rute KRL Commuter Line Jabodetabek',
+    dot: '#318fb5',
+    bg: '#ebf5f9',
+    text: '#21617d',
+    border: '#c6e3ef',
+  },
+  'Lin Bogor': {
+    label: 'Red Line (Lin Bogor)',
+    shortLabel: 'Red Line',
+    route: 'Jakarta Kota – Manggarai – Depok – Bogor / Nambo',
+    dot: '#d96b64',
+    bg: '#fdf0ef',
+    text: '#a43832',
+    border: '#f4cecb',
+  },
+  'Lin Cikarang': {
+    label: 'Blue Line (Lin Cikarang)',
+    shortLabel: 'Blue Line',
+    route: 'Cikarang – Bekasi – Manggarai / Ps. Senen – Angke',
+    dot: '#318fb5',
+    bg: '#ebf5f9',
+    text: '#21617d',
+    border: '#c6e3ef',
+  },
+  'Lin Rangkasbitung': {
+    label: 'Green Line (Lin Rangkasbitung)',
+    shortLabel: 'Green Line',
+    route: 'Tanah Abang – Serpong – Parungpanjang – Rangkasbitung',
+    dot: '#38b26f',
+    bg: '#ecfdf5',
+    text: '#1f7a4a',
+    border: '#bcebd3',
+  },
+  'Lin Tangerang': {
+    label: 'Brown Line (Lin Tangerang)',
+    shortLabel: 'Brown Line',
+    route: 'Duri – Rawa Buaya – Batu Ceper – Tangerang',
+    dot: '#9a7154',
+    bg: '#f6f0eb',
+    text: '#6d4b34',
+    border: '#e2d2c6',
+  },
+  'Lin Tanjung Priok': {
+    label: 'Pink Line (Lin Tanjung Priok)',
+    shortLabel: 'Pink Line',
+    route: 'Jakarta Kota – Kampung Bandan – Ancol – Tanjung Priok',
+    dot: '#cf7499',
+    bg: '#fcf0f5',
+    text: '#963f63',
+    border: '#f1ccdc',
+  },
+}
+
+function getLineMeta(line: string): LineStyle {
+  return (
+    LINE_META[line] ?? {
+      label: line,
+      shortLabel: line,
+      route: 'Rute KRL Commuter Line',
+      dot: '#6b7c88',
+      bg: '#f1f5f8',
+      text: '#3b4e5c',
+      border: '#d5e0e6',
+    }
+  )
+}
+
+function LineSymbol({ dot, bg, border }: { dot: string; bg: string; border: string }) {
+  return (
+    <span
+      className="flex size-7 shrink-0 items-center justify-center rounded-lg border"
+      style={{ backgroundColor: bg, borderColor: border }}
+      aria-hidden
+    >
+      <span className="flex items-center gap-0.5">
+        <span className="h-1.5 w-3.5 rounded-full" style={{ backgroundColor: dot }} />
+      </span>
+    </span>
+  )
+}
+
 export function StationPicker({
   open,
   onClose,
@@ -482,16 +577,16 @@ export function StationPicker({
 }) {
   const [q, setQ] = useState('')
   const [selectedLine, setSelectedLine] = useState('Semua Lin')
+  const [lineMenuOpen, setLineMenuOpen] = useState(false)
   const [dynamicStations, setDynamicStations] = useState(STATIONS)
+  const dropdownRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!open) return
-    setQ('')
-    setSelectedLine('Semua Lin')
+    let cancelled = false
     fetch('/api/stations', { headers: { Accept: 'application/json' } })
       .then((r) => r.json())
       .then((data) => {
-        if (Array.isArray(data) && data.length > 0) {
+        if (!cancelled && Array.isArray(data) && data.length > 0) {
           setDynamicStations(
             data.map((s: any) => ({
               code: s.kode || s.code,
@@ -502,14 +597,54 @@ export function StationPicker({
         }
       })
       .catch(() => {})
-  }, [open, title])
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    setQ('')
+    setSelectedLine('Semua Lin')
+    setLineMenuOpen(false)
+  }, [open])
+
+  useEffect(() => {
+    if (!lineMenuOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setLineMenuOpen(false)
+      }
+    }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setLineMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleEsc, true)
+    return () => {
+      document.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleEsc, true)
+    }
+  }, [lineMenuOpen])
 
   const lines = ['Semua Lin', ...new Set(dynamicStations.map((s) => s.line))]
-  const list = dynamicStations.filter(
-    (s) =>
-      (selectedLine === 'Semua Lin' || s.line === selectedLine) &&
-      (s.name.toLowerCase().includes(q.toLowerCase()) || s.code.toLowerCase().includes(q.toLowerCase())),
-  )
+  const qLower = q.trim().toLowerCase()
+  const list = dynamicStations.filter((s) => {
+    if (selectedLine !== 'Semua Lin' && s.line !== selectedLine) return false
+    if (!qLower) return true
+    const meta = getLineMeta(s.line)
+    return (
+      s.name.toLowerCase().includes(qLower) ||
+      s.code.toLowerCase().includes(qLower) ||
+      s.line.toLowerCase().includes(qLower) ||
+      meta.shortLabel.toLowerCase().includes(qLower)
+    )
+  })
+
+  const activeLineMeta = getLineMeta(selectedLine)
 
   return (
     <Sheet open={open} onClose={onClose} title={title}>
@@ -518,39 +653,139 @@ export function StationPicker({
       </label>
       <div className="relative">
         <Search className="absolute left-3.5 top-3.5 size-5 text-soft" aria-hidden />
-        <input id="st-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari stasiun, contoh: Manggarai" className={inputCls() + ' h-12 pl-11'} />
+        <input
+          id="st-search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder={selectedLine === 'Semua Lin' ? 'Cari stasiun atau kode, contoh: Manggarai' : `Cari di ${activeLineMeta.label}...`}
+          className={inputCls() + ' h-12 pl-11 pr-10'}
+        />
+        {q && (
+          <button
+            type="button"
+            aria-label="Hapus pencarian"
+            onClick={() => setQ('')}
+            className="absolute right-2.5 top-2.5 flex size-7 items-center justify-center rounded-full text-muted hover:bg-tint hover:text-ink"
+          >
+            <X className="size-4" aria-hidden />
+          </button>
+        )}
       </div>
-      <p className="mb-2 mt-4 text-xs font-bold uppercase tracking-wide text-muted">Filter Berdasarkan Lin</p>
-      <div className="flex flex-wrap gap-2">
-        {lines.map((l) => (
-          <Pill key={l} active={selectedLine === l} onClick={() => setSelectedLine(l)}>
-            {l}
-          </Pill>
-        ))}
+
+      <p className="mb-1.5 mt-4 text-xs font-bold uppercase tracking-wide text-muted">Filter Berdasarkan Lin</p>
+      <div ref={dropdownRef} className="relative">
+        <button
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={lineMenuOpen}
+          onClick={() => setLineMenuOpen((v) => !v)}
+          className={cx(
+            'flex w-full items-center gap-3 rounded-2xl border bg-white px-3.5 py-2.5 text-left transition-colors',
+            lineMenuOpen ? 'border-primary ring-2 ring-primary/15' : 'border-line hover:border-[#b7ced9]',
+          )}
+        >
+          <LineSymbol dot={activeLineMeta.dot} bg={activeLineMeta.bg} border={activeLineMeta.border} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-bold text-ink">{activeLineMeta.label}</p>
+            <p className="truncate text-[11px] text-muted">{activeLineMeta.route}</p>
+          </div>
+          <ChevronDown className={cx('size-4 shrink-0 text-muted transition-transform duration-200', lineMenuOpen && 'rotate-180')} aria-hidden />
+        </button>
+
+        {lineMenuOpen && (
+          <div
+            role="listbox"
+            aria-label="Pilih lin KRL"
+            className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-64 overflow-y-auto rounded-2xl border border-line bg-white p-1.5 shadow-[0_14px_34px_-12px_rgba(24,54,74,0.28)]"
+          >
+            {lines.map((l) => {
+              const meta = getLineMeta(l)
+              const isSelected = selectedLine === l
+              const count = l === 'Semua Lin' ? dynamicStations.length : dynamicStations.filter((s) => s.line === l).length
+              return (
+                <button
+                  key={l}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    setSelectedLine(l)
+                    setLineMenuOpen(false)
+                  }}
+                  className={cx(
+                    'flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors',
+                    isSelected ? 'bg-tint/70' : 'hover:bg-[#f6fafc]',
+                  )}
+                >
+                  <LineSymbol dot={meta.dot} bg={meta.bg} border={meta.border} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className={cx('truncate text-xs font-bold', isSelected ? 'text-primary-dark' : 'text-ink')}>{meta.label}</p>
+                      <span className="shrink-0 rounded-full bg-[#f1f5f8] px-1.5 py-0.5 text-[10px] font-semibold text-muted">{count}</span>
+                    </div>
+                    <p className="truncate text-[11px] text-muted">{meta.route}</p>
+                  </div>
+                  {isSelected && <Check className="size-4 shrink-0 text-primary" aria-hidden />}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
-      <p className="mb-1 mt-4 text-xs font-bold uppercase tracking-wide text-muted">
-        Stasiun {selectedLine !== 'Semua Lin' ? `(${selectedLine})` : ''}
-      </p>
-      <ul className="flex flex-col">
-        {allowLines && selectedLine === 'Semua Lin' && !q && (
+
+      <div className="mb-1.5 mt-4 flex items-center justify-between gap-2">
+        <p className="text-xs font-bold uppercase tracking-wide text-muted">
+          Stasiun {selectedLine !== 'Semua Lin' ? `• ${activeLineMeta.shortLabel}` : ''}
+        </p>
+        <span className="text-[11px] font-semibold text-muted">{list.length} stasiun</span>
+      </div>
+
+      <ul className="flex flex-col gap-0.5">
+        {allowLines && selectedLine === 'Semua Lin' && !qLower && (
           <li>
             <button onClick={() => onPick('Semua Stasiun')} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left hover:bg-tint">
-              <span className="w-12 rounded-lg bg-primary py-1 text-center text-[11px] font-bold text-white">ALL</span>
+              <span className="w-14 shrink-0 rounded-lg bg-primary py-1 text-center text-[11px] font-bold text-white">ALL</span>
               <span className="flex-1 text-sm font-bold text-primary">Semua Stasiun</span>
               <span className="text-xs text-muted">Seluruh Rute</span>
             </button>
           </li>
         )}
-        {list.map((s) => (
-          <li key={s.code}>
-            <button onClick={() => onPick('St. ' + s.name)} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left hover:bg-tint">
-              <span className="w-12 rounded-lg bg-tint py-1 text-center text-[11px] font-bold text-primary">{s.code}</span>
-              <span className="flex-1 text-sm font-semibold text-ink">St. {s.name}</span>
-              <span className="text-xs text-muted">{s.line}</span>
-            </button>
-          </li>
-        ))}
-        {list.length === 0 && <p className="py-6 text-center text-sm text-muted">Stasiun tidak ditemukan pada lin ini.</p>}
+        {list.map((s) => {
+          const meta = getLineMeta(s.line)
+          return (
+            <li key={s.code}>
+              <button onClick={() => onPick('St. ' + s.name)} className="flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left transition-colors hover:bg-tint/60">
+                <span
+                  className="w-14 shrink-0 rounded-lg border py-1 text-center font-mono text-[11px] font-bold"
+                  style={{ backgroundColor: meta.bg, color: meta.text, borderColor: meta.border }}
+                >
+                  {s.code}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">St. {s.name}</span>
+                <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-semibold" style={{ color: meta.text }}>
+                  <span className="size-2 rounded-full" style={{ backgroundColor: meta.dot }} aria-hidden />
+                  {meta.shortLabel}
+                </span>
+              </button>
+            </li>
+          )
+        })}
+        {list.length === 0 && (
+          <div className="py-6 text-center">
+            <p className="text-sm text-muted">
+              Stasiun tidak ditemukan{selectedLine !== 'Semua Lin' ? ` pada ${activeLineMeta.label}` : ''}.
+            </p>
+            {selectedLine !== 'Semua Lin' && (
+              <button
+                type="button"
+                onClick={() => setSelectedLine('Semua Lin')}
+                className="mt-2 text-xs font-bold text-primary hover:underline"
+              >
+                Cari di Semua Lin
+              </button>
+            )}
+          </div>
+        )}
       </ul>
     </Sheet>
   )

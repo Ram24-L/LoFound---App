@@ -5,6 +5,7 @@ import { Badge, Banner, Button, CategoryBadge, cx, Dialog, EmptyState, ErrorStat
 import { reportApi } from '../lib/api'
 import { useApp } from './ctx'
 import { Screen, SectionTitle, TopBar } from './shell'
+import { GerbongPositionField } from './Wizard'
 
 const ACTIVE = (r: Report) => !['selesai', 'dibatalkan', 'kedaluwarsa'].includes(r.status)
 const EDITABLE = (r: Report) => r.status === 'diterima' || r.status === 'pencarian' || r.status === 'kandidat'
@@ -644,7 +645,7 @@ export function EditScreen({ id }: { id: string }) {
             <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-muted">Rute {locked && <Lock className="size-3" aria-hidden />}</p>
             <InlineRoute from={`St. ${r.from}`} to={`St. ${r.to}`} className="text-sm font-bold text-ink" />
           </div>
-          <Field label="Posisi Gerbong / Titik Terakhir">{(a) => <input {...a} value={f.position} onChange={(e) => setF({ ...f, position: e.target.value })} className={inputCls() + ' h-12'} />}</Field>
+          <GerbongPositionField value={f.position} onChange={(val) => setF({ ...f, position: val || 'Tidak diketahui' })} />
           <Field label="Deskripsi Ciri Khusus Rahasia" counter={`${f.secret.length}/500`} helper="Hanya dilihat Petugas CS saat verifikasi klaim.">
             {(a) => <textarea {...a} rows={4} maxLength={500} value={f.secret} onChange={(e) => setF({ ...f, secret: e.target.value })} className={inputCls() + ' resize-none py-3'} />}
           </Field>

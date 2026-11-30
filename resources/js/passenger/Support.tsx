@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BellOff, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Download, FileLock2, History, KeyRound, LogOut, MapPin, MessageCircle, Pencil, Plus, Search, ServerCrash, Share, ShieldAlert, Smartphone, Trash2, User, Wrench, BellRing, Clock } from 'lucide-react'
+import { AlertTriangle, BellOff, Check, ChevronDown, ChevronRight, CircleHelp, Compass, Download, Eye, EyeOff, FileLock2, History, KeyRound, LogOut, MapPin, MessageCircle, Pencil, Plus, Search, ServerCrash, Share, ShieldAlert, ShieldCheck, Smartphone, Trash2, User, Wrench, BellRing, Clock } from 'lucide-react'
 import { NOTIFS } from '../lib/data'
 import { Badge, Button, cx, Dialog, EmptyState, Field, inputCls, LogoMark, rupiah, Sheet, Toggle, useToast } from '../lib/ui'
 import { authApi, reportApi, type SavedAddress } from '../lib/api'
@@ -43,7 +43,7 @@ export function NotificationsScreen() {
               </Button>
             }
           />
-          <div className="shrink-0 border-b border-line bg-white px-5 pb-3">
+          <div className="shrink-0 border-b border-line bg-white px-5 py-3">
             <div role="tablist" className="grid grid-cols-2 gap-1 rounded-full bg-tint p-1">
               {(
                 [
@@ -140,6 +140,8 @@ export function ProfileScreen() {
   // Profile Data Diri & Password state
   const [editNik, setEditNik] = useState(user?.nik || '')
   const [newPw, setNewPw] = useState('')
+  const [confirmPw, setConfirmPw] = useState('')
+  const [showPw, setShowPw] = useState(false)
   const [savingProfile, setSavingProfile] = useState(false)
 
   // Saved Address CRUD state (no pre-fill)
@@ -224,31 +226,334 @@ export function ProfileScreen() {
     }
   }
 
-  const rows: { k: string; l: string; icon: typeof User; danger?: boolean; run?: () => void }[] = [
-    { k: 'data', l: 'Data Diri', icon: User },
-    { k: 'pw', l: 'Ubah Kata Sandi', icon: KeyRound },
-    { k: 'notif', l: 'Pengaturan Notifikasi', icon: BellRing },
-    { k: 'addr', l: 'Alamat Tersimpan', icon: MapPin },
-    { k: 'trx', l: 'Riwayat Transaksi', icon: History },
-    { k: 'help', l: 'Bantuan', icon: CircleHelp, run: () => go('help') },
-    { k: 'privacy', l: 'Kebijakan Privasi', icon: FileLock2 },
-    { k: 'del', l: 'Hapus Akun', icon: Trash2, danger: true, run: () => setDel(1) },
+  const initials = (user?.full || user?.name || 'P')
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() || '')
+    .join('')
+
+  type ProfileRow = { k: string; l: string; sub?: string; icon: typeof User; run?: () => void }
+  const groups: Array<{ title: string; items: ProfileRow[] }> = [
+    {
+      title: 'Pusat Akun',
+      items: [
+        {
+          k: 'account',
+          l: 'Data Diri & Alamat Pengiriman',
+          sub: user?.nik && user?.address?.addr ? 'NIK & alamat lengkap' : user?.nik ? 'NIK tersimpan • Lengkapi alamat' : 'Lengkapi NIK & alamat',
+          icon: User,
+        },
+        {
+          k: 'pw',
+          l: 'Keamanan & Kata Sandi',
+          sub: 'Perbarui kata sandi akun Anda',
+          icon: KeyRound,
+        },
+      ],
+    },
+    {
+      title: 'Aktivitas & Preferensi',
+      items: [
+        {
+          k: 'trx',
+          l: 'Riwayat Transaksi Ongkir',
+          sub: 'Pembayaran & resi ekspedisi',
+          icon: History,
+        },
+        {
+          k: 'notif',
+          l: 'Pengaturan Notifikasi',
+          sub: 'WhatsApp, Email, dan Push',
+          icon: BellRing,
+        },
+      ],
+    },
+    {
+      title: 'Bantuan & Privasi',
+      items: [
+        { k: 'help', l: 'Pusat Bantuan & FAQ', sub: 'Panduan lapor, klaim, & BAST', icon: CircleHelp, run: () => go('help') },
+        { k: 'privacy', l: 'Kebijakan Privasi (UU PDP)', sub: 'Pelindungan data identitas & KTP', icon: FileLock2 },
+      ],
+    },
   ]
+
+  const renderSectionBody = (key: string) => {
+    if (key === 'account') {
+      return (
+        <div className="flex flex-col gap-4">
+          {/* Identitas Diri */}
+          <div className="rounded-2xl border border-line bg-white p-3.5">
+            <p className="mb-2.5 text-xs font-bold uppercase tracking-wide text-primary-dark">Identitas Diri</p>
+            <dl className="grid grid-cols-[84px_1fr] gap-y-1.5 text-[13px]">
+              <dt className="text-muted">Nama</dt>
+              <dd className="min-w-0 break-words font-semibold text-ink">{user?.full}</dd>
+              <dt className="text-muted">Kontak</dt>
+              <dd className="min-w-0 break-all font-semibold text-ink">{user?.contact}</dd>
+              <dt className="text-muted">NIK</dt>
+              <dd className="font-semibold text-ink">{user?.nik || 'Belum diisi'}</dd>
+            </dl>
+            <div className="mt-3 border-t border-line pt-3">
+              <Field label="Simpan / Ubah NIK (16 digit)">
+                {(a) => (
+                  <div className="flex gap-2">
+                    <input
+                      {...a}
+                      maxLength={16}
+                      inputMode="numeric"
+                      value={editNik}
+                      onChange={(e) => setEditNik(e.target.value.replace(/\D/g, ''))}
+                      placeholder="3201xxxxxxxxxxxx"
+                      className={inputCls() + ' h-10 font-mono text-xs'}
+                    />
+                    <Button
+                      size="sm"
+                      disabled={editNik.length !== 16 || savingProfile}
+                      loading={savingProfile}
+                      onClick={async () => {
+                        setSavingProfile(true)
+                        try {
+                          const res = await authApi.updateProfile({ nik: editNik })
+                          login(res.user)
+                          toast('NIK disimpan ke profil.')
+                        } catch (err: any) {
+                          toast(err?.message || 'Gagal menyimpan NIK.', { tone: 'danger' })
+                        } finally {
+                          setSavingProfile(false)
+                        }
+                      }}
+                    >
+                      Simpan
+                    </Button>
+                  </div>
+                )}
+              </Field>
+            </div>
+          </div>
+
+          {/* Alamat Pengiriman Tersimpan */}
+          <div className="rounded-2xl border border-line bg-white p-3.5">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-primary-dark">
+                <MapPin className="size-3.5" aria-hidden /> Alamat Pengiriman Tersimpan
+              </p>
+              {!editingAddr && user?.address?.addr && (
+                <div className="flex items-center gap-1">
+                  <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditingAddr(true)}>
+                    Ubah
+                  </Button>
+                  <Button size="sm" variant="ghost" icon={Trash2} onClick={handleDeleteAddress} className="text-danger">
+                    Hapus
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {!editingAddr && user?.address?.addr ? (
+              <div className="rounded-xl bg-[#f6fafc] p-3 text-[13px]">
+                <p className="font-bold text-ink">
+                  {user.address.label || 'Rumah'} • {user.address.name}
+                  {user.address.wa ? ` (${user.address.wa})` : ''}
+                </p>
+                <p className="mt-0.5 leading-5 text-muted">
+                  {user.address.addr}, {user.address.city} {user.address.zip}
+                </p>
+              </div>
+            ) : !editingAddr ? (
+              <div className="flex flex-col items-start gap-2">
+                <p className="text-[13px] text-muted">Belum ada alamat pengiriman tersimpan untuk pengiriman ekspedisi BAST.</p>
+                <Button size="sm" variant="outline" icon={Plus} onClick={() => setEditingAddr(true)}>
+                  Tambah Alamat Baru
+                </Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                <Field label="Label Alamat (Rumah / Kantor)">
+                  {(a) => <input {...a} value={addrForm.label || ''} onChange={(e) => setAddrForm({ ...addrForm, label: e.target.value })} placeholder="Rumah" className={inputCls() + ' h-10'} />}
+                </Field>
+                <Field label="Nama Penerima">
+                  {(a) => <input {...a} value={addrForm.name} onChange={(e) => setAddrForm({ ...addrForm, name: e.target.value })} placeholder="Nama penerima" className={inputCls() + ' h-10'} />}
+                </Field>
+                <Field label="Nomor WhatsApp">
+                  {(a) => <input {...a} inputMode="tel" value={addrForm.wa} onChange={(e) => setAddrForm({ ...addrForm, wa: e.target.value })} placeholder="0812xxxxxxxx" className={inputCls() + ' h-10'} />}
+                </Field>
+                <Field label="Alamat Lengkap">
+                  {(a) => <input {...a} value={addrForm.addr} onChange={(e) => setAddrForm({ ...addrForm, addr: e.target.value })} placeholder="Nama jalan, nomor rumah, RT/RW" className={inputCls() + ' h-10'} />}
+                </Field>
+                <div className="grid grid-cols-[1fr_100px] gap-2">
+                  <Field label="Kota/Kecamatan">
+                    {(a) => <input {...a} value={addrForm.city} onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })} placeholder="Kota / Kecamatan" className={inputCls() + ' h-10'} />}
+                  </Field>
+                  <Field label="Kode Pos">
+                    {(a) => <input {...a} inputMode="numeric" maxLength={5} value={addrForm.zip} onChange={(e) => setAddrForm({ ...addrForm, zip: e.target.value.replace(/\D/g, '') })} placeholder="16143" className={inputCls() + ' h-10'} />}
+                  </Field>
+                </div>
+                <div className="mt-1 flex gap-2">
+                  <Button size="sm" variant="primary" loading={savingProfile} onClick={handleSaveAddress}>
+                    Simpan Alamat
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditingAddr(false)}>
+                    Batal
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )
+    }
+
+    if (key === 'pw') {
+      const pwMismatch = confirmPw.length > 0 && newPw !== confirmPw
+      const canSavePw = newPw.length >= 8 && newPw === confirmPw && !savingProfile
+      return (
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-white p-3.5">
+          <Field label="Kata Sandi Baru" helper="Minimal 8 karakter, disarankan kombinasi huruf & angka.">
+            {(a) => (
+              <div className="relative">
+                <input
+                  {...a}
+                  type={showPw ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={newPw}
+                  onChange={(e) => setNewPw(e.target.value)}
+                  placeholder="••••••••"
+                  className={inputCls() + ' h-11 pr-11'}
+                />
+                <button
+                  type="button"
+                  aria-label={showPw ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                  onClick={() => setShowPw((v) => !v)}
+                  className="absolute right-1.5 top-1.5 flex size-8 items-center justify-center rounded-lg text-muted hover:bg-tint hover:text-ink"
+                >
+                  {showPw ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
+                </button>
+              </div>
+            )}
+          </Field>
+          <Field label="Konfirmasi Kata Sandi Baru" error={pwMismatch ? 'Konfirmasi kata sandi belum sama.' : undefined}>
+            {(a) => (
+              <input
+                {...a}
+                type={showPw ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmPw}
+                onChange={(e) => setConfirmPw(e.target.value)}
+                placeholder="Ulangi kata sandi baru"
+                className={inputCls(pwMismatch) + ' h-11'}
+              />
+            )}
+          </Field>
+          <Button
+            size="sm"
+            disabled={!canSavePw}
+            loading={savingProfile}
+            onClick={async () => {
+              setSavingProfile(true)
+              try {
+                await authApi.updateProfile({ password: newPw })
+                setNewPw('')
+                setConfirmPw('')
+                toast('Kata sandi berhasil diperbarui.')
+                setSection(null)
+              } catch (err: any) {
+                toast(err.message || 'Gagal memperbarui kata sandi.', { tone: 'danger' })
+              } finally {
+                setSavingProfile(false)
+              }
+            }}
+          >
+            Simpan Kata Sandi
+          </Button>
+        </div>
+      )
+    }
+
+    if (key === 'notif') {
+      return (
+        <div className="flex flex-col rounded-2xl border border-line bg-white px-3.5 py-1">
+          <Toggle checked={notif.wa} onChange={(v) => setNotif({ ...notif, wa: v })} label="WhatsApp" />
+          <Toggle checked={notif.email} onChange={(v) => setNotif({ ...notif, email: v })} label="Email" />
+          <Toggle checked={notif.push} onChange={(v) => setNotif({ ...notif, push: v })} label="Push Notifikasi" />
+        </div>
+      )
+    }
+
+    if (key === 'trx') {
+      return (
+        <div className="flex flex-col gap-2">
+          {loadingTrx ? (
+            <p className="text-xs text-muted">Memuat riwayat transaksi...</p>
+          ) : trxList.length === 0 ? (
+            <p className="rounded-2xl border border-line bg-white p-3.5 text-[13px] text-muted">Belum ada riwayat transaksi pengiriman ekspedisi.</p>
+          ) : (
+            trxList.map((t) => (
+              <div key={t.id} className="flex items-center justify-between gap-2 rounded-2xl border border-line bg-white p-3 text-[13px]">
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-ink">
+                    {rupiah(t.amount)} • Ongkir #{t.report_code}
+                  </p>
+                  <p className="truncate text-xs text-muted">
+                    {t.item} • {t.courier} {t.awb ? `(${t.awb})` : ''}
+                  </p>
+                  <p className="text-[11px] text-soft">{t.date}</p>
+                </div>
+                <Badge tone="success" className="shrink-0">{t.status === 'selesai' ? 'Selesai' : 'Lunas'}</Badge>
+                <button
+                  aria-label="Hapus riwayat transaksi"
+                  onClick={() => handleDeleteTransaction(t.id)}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
+                >
+                  <Trash2 className="size-4" aria-hidden />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )
+    }
+
+    if (key === 'privacy') {
+      return (
+        <div className="flex items-start gap-2.5 rounded-2xl border border-line bg-white p-3.5 text-[13px] leading-5 text-muted">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+          <p>
+            Data pribadi diproses sesuai UU No. 27/2022 tentang Pelindungan Data Pribadi (UU PDP). Foto KTP dan bukti tambahan disimpan di penyimpanan privat, hanya dilihat petugas CS, dan dihapus otomatis setelah proses klaim selesai.
+          </p>
+        </div>
+      )
+    }
+
+    return null
+  }
+
   return (
     <Screen>
-      <header className="bg-primary px-5 pb-6 pt-5 text-white">
-        <h1 className="text-[22px] font-bold">Profil</h1>
-        <div className="mt-4 flex items-center gap-3">
-          <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-white text-primary">
-            <User className="size-7" aria-hidden />
+      <header className="relative overflow-hidden bg-primary px-5 pb-6 pt-5 text-white">
+        <div aria-hidden className="absolute -right-12 -top-12 size-40 rounded-full bg-white/10" />
+        <h1 className="relative text-[22px] font-bold">Profil &amp; Pusat Akun</h1>
+        <div className="relative mt-4 flex items-center gap-3.5">
+          <span className="flex size-14 shrink-0 items-center justify-center rounded-2xl bg-white text-lg font-extrabold text-primary shadow-sm">
+            {initials}
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-base font-bold">{user?.full}</p>
-            <p className="truncate text-xs text-white/80">{user?.contact}</p>
+            <p className="truncate text-xs text-white/85">{user?.contact}</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                {user?.nik ? <Check className="size-3" aria-hidden /> : null}
+                {user?.nik ? 'NIK Terverifikasi' : 'NIK Belum Diisi'}
+              </span>
+              {user?.address?.addr && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-semibold text-white">
+                  <MapPin className="size-2.5" aria-hidden /> Alamat Tersimpan
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </header>
-      <div className="flex flex-col gap-3 p-5">
+      <div className="flex flex-col gap-5 p-5">
         <div className="flex items-center gap-3 rounded-[20px] border border-[#bfe0ee] bg-white p-4">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 ring-1 ring-line">
             <LogoMark className="h-full w-full" />
@@ -285,195 +590,55 @@ export function ProfileScreen() {
             </Button>
           )}
         </div>
-        <ul className="overflow-hidden rounded-[20px] border border-line bg-white">
-          {rows.map((r, i) => (
-            <li key={r.k} className={cx(i > 0 && 'border-t border-line')}>
-              <button onClick={() => (r.run ? r.run() : setSection(section === r.k ? null : r.k))} aria-expanded={!r.run ? section === r.k : undefined} className={cx('flex min-h-14 w-full items-center gap-3 px-4 text-left text-sm font-semibold hover:bg-tint/50', r.danger ? 'text-danger' : 'text-ink')}>
-                <r.icon className={cx('size-5', r.danger ? 'text-danger' : 'text-primary')} aria-hidden />
-                <span className="flex-1">{r.l}</span>
-                {r.run ? <ChevronRight className="size-4 text-soft" aria-hidden /> : <ChevronDown className={cx('size-4 text-soft transition-transform', section === r.k && 'rotate-180')} aria-hidden />}
-              </button>
-              {section === r.k && (
-                <div className="lf-fade border-t border-line bg-[#fafcfd] px-4 py-3 text-sm text-muted">
-                  {r.k === 'notif' && (
-                    <div className="flex flex-col">
-                      <Toggle checked={notif.wa} onChange={(v) => setNotif({ ...notif, wa: v })} label="WhatsApp" />
-                      <Toggle checked={notif.email} onChange={(v) => setNotif({ ...notif, email: v })} label="Email" />
-                      <Toggle checked={notif.push} onChange={(v) => setNotif({ ...notif, push: v })} label="Push Notifikasi" />
+
+        {groups.map((grp) => (
+          <section key={grp.title} aria-label={grp.title}>
+            <h2 className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-muted">{grp.title}</h2>
+            <ul className="overflow-hidden rounded-[20px] border border-line bg-white">
+              {grp.items.map((r, i) => (
+                <li key={r.k} className={cx(i > 0 && 'border-t border-line')}>
+                  <button
+                    type="button"
+                    onClick={() => (r.run ? r.run() : setSection(section === r.k ? null : r.k))}
+                    aria-expanded={!r.run ? section === r.k : undefined}
+                    className="flex min-h-[60px] w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-tint/45"
+                  >
+                    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-tint text-primary">
+                      <r.icon className="size-4" aria-hidden />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-ink">{r.l}</p>
+                      {r.sub && <p className="truncate text-[11px] text-muted">{r.sub}</p>}
+                    </div>
+                    {r.run ? (
+                      <ChevronRight className="size-4 shrink-0 text-soft" aria-hidden />
+                    ) : (
+                      <ChevronDown className={cx('size-4 shrink-0 text-soft transition-transform duration-200', section === r.k && 'rotate-180')} aria-hidden />
+                    )}
+                  </button>
+                  {section === r.k && (
+                    <div className="lf-fade border-t border-line bg-[#fafcfd] px-4 py-3.5 text-sm text-muted">
+                      {renderSectionBody(r.k)}
                     </div>
                   )}
-                  {r.k === 'data' && (
-                    <div className="flex flex-col gap-3">
-                      <dl className="grid grid-cols-[90px_1fr] gap-y-1.5 text-[13px]">
-                        <dt>Nama</dt>
-                        <dd className="min-w-0 break-words font-semibold text-ink">{user?.full}</dd>
-                        <dt>Kontak</dt>
-                        <dd className="min-w-0 break-all font-semibold text-ink">{user?.contact}</dd>
-                        <dt>NIK</dt>
-                        <dd className="font-semibold text-ink">{user?.nik || 'Belum diisi'}</dd>
-                      </dl>
-                      <Field label="Simpan / Ubah NIK (16 digit)">
-                        {(a) => (
-                          <div className="flex gap-2">
-                            <input
-                              {...a}
-                              maxLength={16}
-                              value={editNik}
-                              onChange={(e) => setEditNik(e.target.value.replace(/\D/g, ''))}
-                              placeholder="3201xxxxxxxxxxxx"
-                              className={inputCls() + ' h-10 font-mono text-xs'}
-                            />
-                            <Button
-                              size="sm"
-                              disabled={editNik.length !== 16 || savingProfile}
-                              loading={savingProfile}
-                              onClick={async () => {
-                                setSavingProfile(true)
-                                try {
-                                  const res = await authApi.updateProfile({ nik: editNik })
-                                  login(res.user)
-                                  toast('NIK disimpan ke profil.')
-                                } catch {}
-                                setSavingProfile(false)
-                              }}
-                            >
-                              Simpan
-                            </Button>
-                          </div>
-                        )}
-                      </Field>
-                    </div>
-                  )}
-                  {r.k === 'pw' && (
-                    <div className="flex flex-col gap-3">
-                      <Field label="Kata Sandi Lama">{(a) => <input {...a} type="password" className={inputCls() + ' h-11'} />}</Field>
-                      <Field label="Kata Sandi Baru" helper="Minimal 8 karakter, kombinasi huruf dan angka.">
-                        {(a) => <input {...a} type="password" value={newPw} onChange={(e) => setNewPw(e.target.value)} className={inputCls() + ' h-11'} />}
-                      </Field>
-                      <Button
-                        size="sm"
-                        disabled={newPw.length < 8 || savingProfile}
-                        loading={savingProfile}
-                        onClick={async () => {
-                          setSavingProfile(true)
-                          try {
-                            await authApi.updateProfile({ password: newPw })
-                            setNewPw('')
-                            toast('Kata sandi berhasil diperbarui.')
-                            setSection(null)
-                          } catch (err: any) {
-                            toast(err.message || 'Gagal memperbarui kata sandi.')
-                          } finally {
-                            setSavingProfile(false)
-                          }
-                        }}
-                      >
-                        Simpan Kata Sandi
-                      </Button>
-                    </div>
-                  )}
-                  {r.k === 'addr' && (
-                    <div className="flex flex-col gap-3">
-                      {!editingAddr && user?.address?.addr ? (
-                        <div className="flex items-start justify-between gap-2 rounded-xl border border-line bg-white p-3">
-                          <div className="min-w-0 flex-1 break-words text-[13px]">
-                            <p className="font-bold text-ink">
-                              {user.address.label || 'Rumah'} • {user.address.name} ({user.address.wa})
-                            </p>
-                            <p className="mt-0.5 text-muted">
-                              {user.address.addr}, {user.address.city} {user.address.zip}
-                            </p>
-                          </div>
-                          <div className="flex shrink-0 gap-1">
-                            <Button size="sm" variant="ghost" icon={Pencil} onClick={() => setEditingAddr(true)}>
-                              Ubah
-                            </Button>
-                            <Button size="sm" variant="ghost" icon={Trash2} onClick={handleDeleteAddress} className="text-danger">
-                              Hapus
-                            </Button>
-                          </div>
-                        </div>
-                      ) : !editingAddr ? (
-                        <div className="flex flex-col items-start gap-2">
-                          <p className="text-[13px] text-muted">Belum ada alamat pengiriman yang disimpan.</p>
-                          <Button size="sm" variant="outline" icon={Plus} onClick={() => setEditingAddr(true)}>
-                            Tambah Alamat Baru
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-col gap-2.5 rounded-xl border border-line bg-white p-3">
-                          <Field label="Label Alamat (Rumah / Kantor)">
-                            {(a) => <input {...a} value={addrForm.label || ''} onChange={(e) => setAddrForm({ ...addrForm, label: e.target.value })} placeholder="Rumah" className={inputCls() + ' h-10'} />}
-                          </Field>
-                          <Field label="Nama Penerima">
-                            {(a) => <input {...a} value={addrForm.name} onChange={(e) => setAddrForm({ ...addrForm, name: e.target.value })} placeholder="Nama penerima" className={inputCls() + ' h-10'} />}
-                          </Field>
-                          <Field label="Nomor WhatsApp">
-                            {(a) => <input {...a} value={addrForm.wa} onChange={(e) => setAddrForm({ ...addrForm, wa: e.target.value })} placeholder="0812xxxxxxxx" className={inputCls() + ' h-10'} />}
-                          </Field>
-                          <Field label="Alamat Lengkap">
-                            {(a) => <input {...a} value={addrForm.addr} onChange={(e) => setAddrForm({ ...addrForm, addr: e.target.value })} placeholder="Nama jalan, nomor rumah, RT/RW" className={inputCls() + ' h-10'} />}
-                          </Field>
-                          <div className="grid grid-cols-[1fr_100px] gap-2">
-                            <Field label="Kota/Kecamatan">
-                              {(a) => <input {...a} value={addrForm.city} onChange={(e) => setAddrForm({ ...addrForm, city: e.target.value })} placeholder="Kota / Kecamatan" className={inputCls() + ' h-10'} />}
-                            </Field>
-                            <Field label="Kode Pos">
-                              {(a) => <input {...a} maxLength={5} value={addrForm.zip} onChange={(e) => setAddrForm({ ...addrForm, zip: e.target.value.replace(/\D/g, '') })} placeholder="16143" className={inputCls() + ' h-10'} />}
-                            </Field>
-                          </div>
-                          <div className="mt-1 flex gap-2">
-                            <Button size="sm" variant="primary" loading={savingProfile} onClick={handleSaveAddress}>
-                              Simpan Alamat
-                            </Button>
-                            <Button size="sm" variant="ghost" onClick={() => setEditingAddr(false)}>
-                              Batal
-                            </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {r.k === 'trx' && (
-                    <div className="flex flex-col gap-2">
-                      {loadingTrx ? (
-                        <p className="text-xs text-muted">Memuat riwayat transaksi...</p>
-                      ) : trxList.length === 0 ? (
-                        <p className="text-[13px] text-muted">Belum ada riwayat transaksi pengiriman ekspedisi.</p>
-                      ) : (
-                        trxList.map((t) => (
-                          <div key={t.id} className="flex items-center justify-between gap-2 rounded-xl border border-line bg-white p-3 text-[13px]">
-                            <div className="min-w-0 flex-1">
-                              <p className="font-bold text-ink">
-                                {rupiah(t.amount)} • Ongkir #{t.report_code}
-                              </p>
-                              <p className="truncate text-xs text-muted">
-                                {t.item} • {t.courier} {t.awb ? `(${t.awb})` : ''}
-                              </p>
-                              <p className="text-[11px] text-soft">{t.date}</p>
-                            </div>
-                            <Badge tone="success" className="shrink-0">{t.status === 'selesai' ? 'Selesai' : 'Lunas'}</Badge>
-                            <button
-                              aria-label="Hapus riwayat transaksi"
-                              onClick={() => handleDeleteTransaction(t.id)}
-                              className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-danger-soft hover:text-danger"
-                            >
-                              <Trash2 className="size-4" aria-hidden />
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  )}
-                  {r.k === 'privacy' && <p className="text-[13px] leading-5">Data pribadi diproses sesuai UU No. 27/2022 tentang Pelindungan Data Pribadi. Foto KTP dihapus otomatis setelah proses klaim selesai; NIK selalu disamarkan.</p>}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
-        <Button variant="outline" size="lg" full icon={LogOut} onClick={logout}>
-          Keluar
-        </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+
+        <div className="flex flex-col gap-2 pt-1">
+          <Button variant="outline" size="lg" full icon={LogOut} onClick={logout}>
+            Keluar
+          </Button>
+          <button
+            type="button"
+            onClick={() => setDel(1)}
+            className="mx-auto inline-flex min-h-10 items-center gap-1.5 px-3 text-xs font-semibold text-danger hover:underline"
+          >
+            <Trash2 className="size-3.5" aria-hidden /> Hapus Akun Permanen
+          </button>
+        </div>
       </div>
       <Sheet open={installSheet} onClose={() => setInstallSheet(false)} title="Pasang Aplikasi LoFound">
         <div className="flex flex-col gap-3 text-sm leading-5 text-muted">

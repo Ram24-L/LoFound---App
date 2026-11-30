@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, AlertTriangle, Archive, ArrowLeft, Camera, Check, CheckCircle2, Clock, Flag, Info, Keyboard, Link2, Lock, MessageSquare, Pencil, Plus, QrCode, RefreshCw, Scale, ScanLine, Search, ShieldCheck, UserCheck, Users, X, XCircle } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Archive, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Clock, Flag, Info, Keyboard, Link2, Lock, MessageSquare, Pencil, Plus, QrCode, RefreshCw, Scale, ScanLine, Search, ShieldCheck, UserCheck, Users, X, XCircle } from 'lucide-react'
 import { COLORS, type Claim, type InvItem, type InvStatus } from '../lib/data'
 import { Badge, Banner, Button, CategoryBadge, Checkbox, cx, EmptyState, Field, inputCls, rupiah, useCategories, useStations, useToast } from '../lib/ui'
 import { calcPackageMetrics } from '../lib/shipping'
@@ -248,6 +248,8 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
     setBusy(true)
     const payload = {
       ...f,
+      found_date: f.found.slice(0, 10),
+      found_time: f.found.slice(11, 16) || '12:00',
       weight_grams: Math.round(wg),
       length_cm: f.length_cm.trim() ? Math.round(Number(f.length_cm)) : null,
       width_cm: f.width_cm.trim() ? Math.round(Number(f.width_cm)) : null,
@@ -316,29 +318,21 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
         <Field label="Warna">
           {(a) => (
             <div className="flex flex-col gap-2">
-              <select
-                {...a}
+              <StaffColorDropdown
+                id={a.id}
                 disabled={pub}
-                value={customColorMode ? '__custom__' : f.color}
-                onChange={(e) => {
-                  if (e.target.value === '__custom__') {
-                    setCustomColorMode(true)
-                    set('color', '')
-                  } else {
-                    setCustomColorMode(false)
-                    set('color', e.target.value)
-                  }
+                value={f.color}
+                customMode={customColorMode}
+                customHex={customHex}
+                onSelectPreset={(name) => {
+                  setCustomColorMode(false)
+                  set('color', name)
                 }}
-                className={inputCls() + ' h-11 disabled:opacity-60'}
-              >
-                <option value="">Pilih warna</option>
-                {COLORS.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-                <option value="__custom__">Lainnya (Isi / Pilih Warna)...</option>
-              </select>
+                onSelectCustom={() => {
+                  setCustomColorMode(true)
+                  set('color', '')
+                }}
+              />
               {customColorMode && (
                 <div className="flex items-center gap-2">
                   <label className="relative flex size-10 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-xl border border-line bg-white" title="Pilih warna dari Color Picker">
@@ -369,17 +363,21 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
         </Field>
         <Field label="Stasiun Temu">
           {(a) => (
-            <select {...a} disabled={pub} value={f.station} onChange={(e) => set('station', e.target.value)} className={inputCls() + ' h-11 disabled:opacity-60'}>
-              {STATIONS.map((s) => (
-                <option key={s.code} value={s.name}>
-                  St. {s.name}
-                </option>
-              ))}
-            </select>
+            <StaffStationDropdown
+              id={a.id}
+              disabled={pub}
+              stations={STATIONS}
+              value={f.station}
+              onChange={(val) => set('station', val)}
+            />
           )}
         </Field>
         <div className="col-span-2">
-          <Field label="Waktu Temu">{(a) => <input {...a} disabled={pub} type="datetime-local" value={f.found} onChange={(e) => set('found', e.target.value)} className={inputCls() + ' h-11 disabled:opacity-60'} />}</Field>
+          <StaffFoundDateTimeField
+            disabled={pub}
+            value={f.found}
+            onChange={(val) => set('found', val)}
+          />
         </div>
       </div>
       <div className="mt-6 rounded-2xl bg-tint p-4">
@@ -522,6 +520,407 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
         </div>
       </div>
     </Drawer>
+  )
+}
+
+function StaffStationDropdown({
+  id,
+  disabled,
+  stations,
+  value,
+  onChange,
+}: {
+  id: string
+  disabled?: boolean
+  stations: Array<{ code: string; name: string; line: string }>
+  value: string
+  onChange: (v: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setQ('')
+    const t = window.setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 20)
+    const onOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    window.addEventListener('keydown', onEsc, true)
+    return () => {
+      window.clearTimeout(t)
+      document.removeEventListener('mousedown', onOutside)
+      window.removeEventListener('keydown', onEsc, true)
+    }
+  }, [open])
+
+  const selected = stations.find((s) => s.name === value)
+  const qLower = q.trim().toLowerCase()
+  const filtered = stations.filter(
+    (s) =>
+      !qLower ||
+      s.name.toLowerCase().includes(qLower) ||
+      s.code.toLowerCase().includes(qLower) ||
+      s.line.toLowerCase().includes(qLower),
+  )
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        className={cx(
+          inputCls(),
+          'flex h-11 w-full items-center justify-between gap-2 px-3 text-left disabled:opacity-60',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {selected && (
+            <span className="shrink-0 rounded bg-tint px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary">
+              {selected.code}
+            </span>
+          )}
+          <span className="truncate text-sm font-medium text-ink">St. {value}</span>
+        </span>
+        <ChevronDown className={cx('size-4 shrink-0 text-muted transition-transform', open && 'rotate-180')} aria-hidden />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 rounded-2xl border border-line bg-white p-2 shadow-xl">
+          <div className="relative mb-2">
+            <Search className="absolute left-2.5 top-2.5 size-4 text-soft" aria-hidden />
+            <input
+              ref={searchRef}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Cari stasiun atau kode..."
+              className={inputCls() + ' h-9 pl-8 pr-7 text-xs'}
+            />
+            {q && (
+              <button
+                type="button"
+                aria-label="Hapus pencarian"
+                onClick={() => setQ('')}
+                className="absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full text-muted hover:bg-tint"
+              >
+                <X className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+          <ul role="listbox" className="max-h-52 overflow-y-auto">
+            {filtered.map((s) => {
+              const isSel = s.name === value
+              return (
+                <li key={s.code}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isSel}
+                    onClick={() => {
+                      onChange(s.name)
+                      setOpen(false)
+                    }}
+                    className={cx(
+                      'flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors',
+                      isSel ? 'bg-tint font-bold text-primary-dark' : 'hover:bg-[#f6fafc] text-ink',
+                    )}
+                  >
+                    <span className="w-11 shrink-0 rounded bg-tint py-0.5 text-center font-mono text-[10px] font-bold text-primary">
+                      {s.code}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-semibold">St. {s.name}</span>
+                    <span className="shrink-0 text-[10px] text-muted">{s.line}</span>
+                  </button>
+                </li>
+              )
+            })}
+            {filtered.length === 0 && (
+              <li className="py-4 text-center text-xs text-muted">Stasiun tidak ditemukan.</li>
+            )}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function StaffColorDropdown({
+  id,
+  disabled,
+  value,
+  customMode,
+  customHex,
+  onSelectPreset,
+  onSelectCustom,
+}: {
+  id: string
+  disabled?: boolean
+  value: string
+  customMode: boolean
+  customHex: string
+  onSelectPreset: (name: string) => void
+  onSelectCustom: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onOutside = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    window.addEventListener('keydown', onEsc, true)
+    return () => {
+      document.removeEventListener('mousedown', onOutside)
+      window.removeEventListener('keydown', onEsc, true)
+    }
+  }, [open])
+
+  const preset = COLORS.find((c) => c.name === value)
+  const activeHex = customMode ? customHex : preset?.hex
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        id={id}
+        type="button"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => !disabled && setOpen((v) => !v)}
+        className={cx(
+          inputCls(),
+          'flex h-11 w-full items-center justify-between gap-2 px-3 text-left disabled:opacity-60',
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {activeHex && (
+            <span
+              className="size-4 shrink-0 rounded-full border border-black/15 shadow-xs"
+              style={{ backgroundColor: activeHex }}
+              aria-hidden
+            />
+          )}
+          <span className={cx('truncate text-sm', value || customMode ? 'font-medium text-ink' : 'text-muted')}>
+            {customMode ? (value || 'Kustom') : value || 'Pilih warna'}
+          </span>
+        </span>
+        <ChevronDown className={cx('size-4 shrink-0 text-muted transition-transform', open && 'rotate-180')} aria-hidden />
+      </button>
+
+      {open && (
+        <ul
+          role="listbox"
+          className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-60 overflow-y-auto rounded-2xl border border-line bg-white p-1.5 shadow-xl"
+        >
+          {COLORS.map((c) => {
+            const isSel = !customMode && value === c.name
+            return (
+              <li key={c.name}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={isSel}
+                  onClick={() => {
+                    onSelectPreset(c.name)
+                    setOpen(false)
+                  }}
+                  className={cx(
+                    'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors',
+                    isSel ? 'bg-tint font-bold text-primary-dark' : 'hover:bg-[#f6fafc] text-ink',
+                  )}
+                >
+                  <span
+                    className="size-4 shrink-0 rounded-full border border-black/15"
+                    style={{ backgroundColor: c.hex }}
+                    aria-hidden
+                  />
+                  <span className="flex-1 font-semibold">{c.name}</span>
+                  {isSel && <Check className="size-3.5 text-primary" aria-hidden />}
+                </button>
+              </li>
+            )
+          })}
+          <li className="mt-1 border-t border-line pt-1">
+            <button
+              type="button"
+              role="option"
+              aria-selected={customMode}
+              onClick={() => {
+                onSelectCustom()
+                setOpen(false)
+              }}
+              className={cx(
+                'flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs transition-colors',
+                customMode ? 'bg-tint font-bold text-primary-dark' : 'hover:bg-[#f6fafc] text-ink',
+              )}
+            >
+              <span
+                className="size-4 shrink-0 rounded-full border border-black/15"
+                style={{ background: 'conic-gradient(#e5604f, #f2c94c, #38b26f, #318fb5, #9b51e0, #e5604f)' }}
+                aria-hidden
+              />
+              <span className="flex-1 font-semibold">Lainnya (Isi / Pilih Warna)...</span>
+              {customMode && <Check className="size-3.5 text-primary" aria-hidden />}
+            </button>
+          </li>
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function StaffFoundDateTimeField({
+  disabled,
+  value,
+  onChange,
+}: {
+  disabled?: boolean
+  value: string
+  onChange: (v: string) => void
+}) {
+  const datePart = value.slice(0, 10) || new Date().toISOString().slice(0, 10)
+  const timePart = value.slice(11, 16) || '09:00'
+  const [hRaw, mRaw] = timePart.split(':').map(Number)
+  const h24 = Number.isFinite(hRaw) ? Math.min(23, Math.max(0, hRaw)) : 9
+  const minute = Number.isFinite(mRaw) ? Math.min(59, Math.max(0, mRaw)) : 0
+  const period: 'AM' | 'PM' = h24 >= 12 ? 'PM' : 'AM'
+  const hour12 = h24 % 12 === 0 ? 12 : h24 % 12
+
+  const [hourText, setHourText] = useState(() => String(hour12).padStart(2, '0'))
+  const [minText, setMinText] = useState(() => String(minute).padStart(2, '0'))
+
+  useEffect(() => {
+    setHourText(String(hour12).padStart(2, '0'))
+    setMinText(String(minute).padStart(2, '0'))
+  }, [hour12, minute])
+
+  const emit = (nextDate: string, nextH12: number, nextMin: number, nextPeriod: 'AM' | 'PM') => {
+    const h = Math.min(12, Math.max(1, nextH12))
+    const m = Math.min(59, Math.max(0, nextMin))
+    let outH24 = h % 12
+    if (nextPeriod === 'PM') outH24 += 12
+    onChange(`${nextDate}T${String(outH24).padStart(2, '0')}:${String(m).padStart(2, '0')}`)
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-semibold text-muted">Waktu Temu (Tanggal &amp; Jam WIB)</span>
+        <span className="rounded-full bg-tint px-2 py-0.5 text-[11px] font-bold tabular-nums text-primary-dark">
+          {timePart} WIB
+        </span>
+      </div>
+      <div className="grid grid-cols-[1.1fr_1.4fr] gap-2.5">
+        <input
+          type="date"
+          disabled={disabled}
+          value={datePart}
+          max={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)}
+          onChange={(e) => emit(e.target.value || datePart, hour12, minute, period)}
+          className={inputCls() + ' h-11 disabled:opacity-60'}
+        />
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            inputMode="numeric"
+            disabled={disabled}
+            aria-label="Jam temu (1-12)"
+            maxLength={2}
+            value={hourText}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 2)
+              setHourText(digits)
+              if (digits !== '') {
+                const n = Number(digits)
+                if (n >= 1 && n <= 12) emit(datePart, n, minute, period)
+              }
+            }}
+            onBlur={() => {
+              const n = Math.min(12, Math.max(1, Number(hourText) || 12))
+              setHourText(String(n).padStart(2, '0'))
+              emit(datePart, n, minute, period)
+            }}
+            onWheel={(e) => {
+              if (disabled) return
+              e.preventDefault()
+              const next = e.deltaY < 0 ? (hour12 === 12 ? 1 : hour12 + 1) : (hour12 === 1 ? 12 : hour12 - 1)
+              emit(datePart, next, minute, period)
+            }}
+            className={inputCls() + ' h-11 w-14 text-center font-bold tabular-nums disabled:opacity-60'}
+          />
+          <span className="font-bold text-ink" aria-hidden>:</span>
+          <input
+            type="text"
+            inputMode="numeric"
+            disabled={disabled}
+            aria-label="Menit temu (00-59)"
+            maxLength={2}
+            value={minText}
+            onFocus={(e) => e.target.select()}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 2)
+              setMinText(digits)
+              if (digits !== '') {
+                const n = Number(digits)
+                if (n >= 0 && n <= 59) emit(datePart, hour12, n, period)
+              }
+            }}
+            onBlur={() => {
+              const n = Math.min(59, Math.max(0, Number(minText) || 0))
+              setMinText(String(n).padStart(2, '0'))
+              emit(datePart, hour12, n, period)
+            }}
+            onWheel={(e) => {
+              if (disabled) return
+              e.preventDefault()
+              const next = e.deltaY < 0 ? (minute === 59 ? 0 : minute + 1) : (minute === 0 ? 59 : minute - 1)
+              emit(datePart, hour12, next, period)
+            }}
+            className={inputCls() + ' h-11 w-14 text-center font-bold tabular-nums disabled:opacity-60'}
+          />
+          <div role="group" aria-label="Pilih AM atau PM" className="grid shrink-0 grid-cols-2 gap-0.5 rounded-xl border border-line bg-[#f7fbfd] p-0.5">
+            {(['AM', 'PM'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                disabled={disabled}
+                aria-pressed={period === p}
+                onClick={() => emit(datePart, hour12, minute, p)}
+                className={cx(
+                  'h-9 rounded-lg px-2 text-[11px] font-extrabold transition-colors disabled:opacity-60',
+                  period === p ? 'bg-primary text-white shadow-xs' : 'text-muted hover:bg-white hover:text-ink',
+                )}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <p className="text-[11px] text-muted">Ketik atau scroll pada angka jam/menit, lalu pilih AM atau PM.</p>
+    </div>
   )
 }
 

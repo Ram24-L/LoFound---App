@@ -444,36 +444,67 @@ export function Sheet({ open, onClose, title, children, footer, labelledBy }: { 
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   const tid = useId()
+  const [mounted, setMounted] = useState(open)
+  const [visible, setVisible] = useState(false)
+
   useEffect(() => {
-    if (!open) return
-    ref.current?.focus()
+    if (open) {
+      setMounted(true)
+      let raf2 = 0
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setVisible(true))
+      })
+      return () => {
+        cancelAnimationFrame(raf1)
+        cancelAnimationFrame(raf2)
+      }
+    }
+    setVisible(false)
+    const t = window.setTimeout(() => setMounted(false), 260)
+    return () => window.clearTimeout(t)
+  }, [open])
+
+  useEffect(() => {
+    if (!open || !mounted) return
+    ref.current?.focus({ preventScroll: true })
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open])
-  if (!open) return null
+  }, [open, mounted])
+
+  if (!mounted) return null
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-end">
-      <div className="lf-fade absolute inset-0 bg-[#0d2433]/45" onClick={onClose} aria-hidden />
+    <div className="absolute inset-0 z-40 flex flex-col justify-end overflow-hidden">
+      <div
+        className={cx(
+          'absolute inset-0 bg-[#0d2433]/45 transition-opacity duration-250 ease-out',
+          visible ? 'opacity-100' : 'opacity-0',
+        )}
+        onClick={onClose}
+        aria-hidden
+      />
       <div
         ref={ref}
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy ?? (title ? tid : undefined)}
-        className="lf-sheet relative flex max-h-[88%] flex-col rounded-t-[24px] bg-white outline-none"
+        className={cx(
+          'relative flex max-h-[88%] flex-col rounded-t-[24px] bg-white outline-none will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          visible ? 'translate-y-0' : 'translate-y-full',
+        )}
       >
-        <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-[#d5dde2]" aria-hidden />
+        <div className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-[#d5dde2]" aria-hidden />
         {title && (
-          <div className="flex items-start gap-2 px-5 pb-1 pt-3">
+          <div className="flex shrink-0 items-start gap-2 px-5 pb-1 pt-3">
             <h2 id={tid} className="flex-1 text-lg font-bold leading-6 text-ink">
               {title}
             </h2>
             <IconButton icon={X} label="Tutup" onClick={onClose} className="-mr-2 -mt-2 text-muted hover:bg-tint" />
           </div>
         )}
-        <div className="overflow-y-auto px-5 pb-5 pt-2">{children}</div>
-        {footer && <div className="border-t border-line px-5 py-4">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-2">{children}</div>
+        {footer && <div className="shrink-0 border-t border-line px-5 py-4">{footer}</div>}
       </div>
     </div>
   )

@@ -583,6 +583,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
   const r = reports.find((x) => x.id === id)
   const [apiCands, setApiCands] = useState<any[]>([])
   const ktpFileRef = useRef<HTMLInputElement>(null)
+  const extraFileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     reportApi.candidates(id)
@@ -611,7 +612,9 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
   const [nik, setNik] = useState(user?.nik || '')
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [openC, setOpenC] = useState<string | undefined>(candidates[0])
-  const [extras, setExtras] = useState<string[]>([])
+  const [extras, setExtras] = useState<Array<{ name: string; size: string; url: string }>>([])
+  const [uploadingExtra, setUploadingExtra] = useState(false)
+  const [extraErr, setExtraErr] = useState('')
   const [agree, setAgree] = useState(false)
   const [touched, setTouched] = useState<Record<string, boolean>>({})
   const [busy, setBusy] = useState(false)
@@ -644,6 +647,47 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
 
   const uploadKtp = () => {
     ktpFileRef.current?.click()
+  }
+
+  const handleExtraFile = async (f?: File) => {
+    if (!f) return
+    setExtraErr('')
+    if (extras.length >= 3) {
+      setExtraErr('Maksimal 3 file bukti tambahan.')
+      return
+    }
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(f.type)) {
+      const msg = 'Format tidak didukung. Hanya JPG, PNG, atau WebP.'
+      setExtraErr(msg)
+      toast(msg, { tone: 'danger' })
+      return
+    }
+    if (f.size > 5 * 1024 * 1024) {
+      const msg = 'Ukuran file melebihi batas 5 MB.'
+      setExtraErr(msg)
+      toast(msg, { tone: 'danger' })
+      return
+    }
+    setUploadingExtra(true)
+    try {
+      const res = await uploadApi.upload(f, 'ktp')
+      setExtras((prev) => [
+        ...prev,
+        {
+          name: f.name,
+          size: `${Math.max(0.1, f.size / 1024 / 1024).toFixed(1)} MB`,
+          url: res.url,
+        },
+      ])
+      toast('Bukti tambahan berhasil diunggah.')
+    } catch (err: any) {
+      const msg = err?.message || 'Gagal mengunggah bukti tambahan.'
+      setExtraErr(msg)
+      toast(msg, { tone: 'danger' })
+    } finally {
+      setUploadingExtra(false)
+      if (extraFileRef.current) extraFileRef.current.value = ''
+    }
   }
 
   if (!r) {
@@ -698,7 +742,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
                 answers,
                 nik: nik || user?.nik || undefined,
                 ktp_url: ktpMeta?.url || undefined,
-                extras: extras.length > 0 ? extras.join(', ') : undefined,
+                extras: extras.length > 0 ? extras.map((x) => x.url).join(', ') : undefined,
               })
               nikOnFile = true
               updateReport(id, res.report)
@@ -839,21 +883,52 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
 
           <div>
             <p className="mb-1.5 text-xs font-semibold text-muted">Upload Bukti Tambahan (opsional, maks 3 file)</p>
+            <input
+              ref={extraFileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="sr-only"
+              aria-label="Unggah bukti tambahan"
+              onChange={(e) => handleExtraFile(e.target.files?.[0])}
+            />
             <div className="flex flex-wrap gap-2">
               {extras.map((x) => (
-                <span key={x} className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-full bg-tint pl-3 pr-1 text-xs font-semibold text-primary">
-                  <span className="truncate">{x}</span>
-                  <button aria-label={`Hapus ${x}`} onClick={() => setExtras((e) => e.filter((y) => y !== x))} className="flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-white">
+                <span key={x.url} className="inline-flex h-9 max-w-full items-center gap-1.5 rounded-full bg-tint pl-3 pr-1 text-xs font-semibold text-primary">
+                  <span className="max-w-[160px] truncate">{x.name}</span>
+                  <span className="text-[10px] opacity-75">({x.size})</span>
+                  <button
+                    type="button"
+                    aria-label={`Hapus ${x.name}`}
+                    onClick={() => setExtras((e) => e.filter((y) => y.url !== x.url))}
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-white"
+                  >
                     <X className="size-3.5" aria-hidden />
                   </button>
                 </span>
               ))}
               {extras.length < 3 && (
-                <button onClick={() => setExtras((e) => [...e, ['Nota_Pembelian.pdf', 'Foto_Barang_Lama.jpg', 'Kotak_Serial.jpg'][e.length]])} className="inline-flex h-9 items-center gap-1 rounded-full border border-dashed border-accent px-3 text-xs font-bold text-primary hover:bg-tint">
-                  <Upload className="size-3.5" aria-hidden /> Tambah File
+                <button
+                  type="button"
+                  disabled={uploadingExtra}
+                  onClick={() => extraFileRef.current?.click()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-dashed border-accent px-3 text-xs font-bold text-primary hover:bg-tint disabled:opacity-60"
+                >
+                  {uploadingExtra ? <RefreshCw className="size-3.5 animate-spin" aria-hidden /> : <Upload className="size-3.5" aria-hidden />}
+                  {uploadingExtra ? 'Mengunggah...' : 'Tambah File'}
                 </button>
               )}
             </div>
+            {extraErr && (
+              <p role="alert" className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger">
+                <AlertCircle className="size-3.5 shrink-0" aria-hidden /> {extraErr}
+              </p>
+            )}
+            <p className="mt-2 flex items-start gap-1.5 rounded-xl bg-[#f6fafc] px-3 py-2 text-[11px] leading-4 text-muted">
+              <Lock className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+              <span>
+                Format: <b>JPG, PNG, WebP</b> (maks. 5 MB/file). Disimpan di penyimpanan privat &amp; hanya dilihat Petugas CS. Sensor data sensitif (seperti nomor kartu/saldo) sebelum mengunggah.
+              </span>
+            </p>
           </div>
 
           <Checkbox checked={agree} onChange={setAgree}>
