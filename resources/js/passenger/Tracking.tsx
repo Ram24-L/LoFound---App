@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, ArrowRight, BellRing, Check, ChevronDown, Clock, FileCheck2, Hourglass, Info, Lock, MessageSquareWarning, RefreshCw, Search, ShieldCheck, Ticket, Upload, X, XCircle } from 'lucide-react'
-import { CANDIDATES as STATIC_CANDIDATES, type ReportStatus } from '../lib/data'
+import { CANDIDATES as STATIC_CANDIDATES, type Report, type ReportStatus } from '../lib/data'
 import { Badge, Banner, Button, CategoryBadge, Checkbox, cx, Dialog, EmptyState, ErrorState, Field, inputCls, RadioDot, Skeleton, Toggle, useToast } from '../lib/ui'
 import { reportApi, uploadApi } from '../lib/api'
 import { cleanCourierName, getShippingSummary } from '../lib/shipping'
@@ -8,6 +8,13 @@ import { useApp } from './ctx'
 import { Screen, TopBar } from './shell'
 
 type View = ReportStatus | 'multi' | 'error'
+
+function getClaimLimitState(r?: Report | null) {
+  const remainingClaims = r?.attempts ?? Math.max(0, 2 - (r?.rejectedClaims ?? 0))
+  const claimLocked = Boolean(r?.claimLimitReached) || remainingClaims <= 0
+  const poskoLabel = `Posko CS St. ${r?.originStation || r?.to || 'tujuan'}`
+  return { remainingClaims, claimLocked, poskoLabel }
+}
 
 export function TrackingScreen({ id }: { id: string }) {
   const { reports, go, updateReport, refreshReports } = useApp()
@@ -204,6 +211,12 @@ export function TrackingScreen({ id }: { id: string }) {
         </div>
       )
     if (step === 2) {
+      const { remainingClaims, claimLocked, poskoLabel } = getClaimLimitState(r)
+      const limitNotice = (
+        <Banner tone="danger" icon={XCircle}>
+          Batas pengajuan klaim online (2x) telah tercapai. Silakan datang langsung ke <b>{poskoLabel}</b> dengan membawa identitas asli (KTP/SIM).
+        </Banner>
+      )
       if (s === 'kedaluwarsa')
         return (
           <Banner tone="neutral" icon={Hourglass} className="mt-3">
@@ -213,28 +226,38 @@ export function TrackingScreen({ id }: { id: string }) {
       if (view === 'multi')
         return (
           <div className="mt-3 flex flex-col gap-3">
-            <div className="flex items-start gap-2.5 rounded-2xl bg-tint p-3 text-[13px] leading-5 text-ink">
-              <BellRing className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-              Sistem menemukan 3 kandidat yang mungkin cocok.
-            </div>
-            <Button variant="cta" full onClick={() => go('candidates', { id })}>
-              Lihat Kandidat <ArrowRight className="size-4" aria-hidden />
+            {claimLocked ? (
+              limitNotice
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-2xl bg-tint p-3 text-[13px] leading-5 text-ink">
+                <BellRing className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                Sistem menemukan {candidatesList.length || r.candidates || 3} kandidat yang mungkin cocok.
+              </div>
+            )}
+            <Button variant="cta" full disabled={claimLocked} onClick={() => go('candidates', { id })}>
+              {claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : <>Lihat Kandidat <ArrowRight className="size-4" aria-hidden /></>}
             </Button>
           </div>
         )
       if (s === 'kandidat')
         return (
           <div className="mt-3 flex flex-col gap-3">
-            <div className="flex items-start gap-2.5 rounded-2xl bg-tint p-3 text-[13px] leading-5 text-ink">
-              <BellRing className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-              Sistem menemukan {candidatesList.length || 1} kandidat barang yang cocok dengan laporan Anda.
-            </div>
-            <Button variant="cta" full onClick={() => go('candidates', { id })}>
-              Ajukan Klaim Kepemilikan <ArrowRight className="size-4" aria-hidden />
+            {claimLocked ? (
+              limitNotice
+            ) : (
+              <div className="flex items-start gap-2.5 rounded-2xl bg-tint p-3 text-[13px] leading-5 text-ink">
+                <BellRing className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+                Sistem menemukan {candidatesList.length || 1} kandidat barang yang cocok dengan laporan Anda.
+              </div>
+            )}
+            <Button variant="cta" full disabled={claimLocked} onClick={() => go('candidates', { id })}>
+              {claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : <>Ajukan Klaim Kepemilikan <ArrowRight className="size-4" aria-hidden /></>}
             </Button>
-            <p className="flex items-center justify-center gap-1 text-xs text-muted">
-              <Hourglass className="size-3.5" aria-hidden /> Kandidat ditahan untuk Anda selama 3×24 jam.
-            </p>
+            {!claimLocked && (
+              <p className="flex items-center justify-center gap-1 text-xs text-muted">
+                <Hourglass className="size-3.5" aria-hidden /> Kandidat ditahan untuk Anda selama 3×24 jam.
+              </p>
+            )}
           </div>
         )
       if (s === 'ditinjau')
@@ -258,30 +281,43 @@ export function TrackingScreen({ id }: { id: string }) {
           <div className="mt-3 flex flex-col gap-3 rounded-2xl bg-warn-soft p-3">
             <p className="text-xs font-bold text-warn">Pesan dari Petugas CS • Rina K.</p>
             <p className="text-[13px] leading-5 text-ink">"Mohon unggah foto label nomor seri di bagian bawah laptop atau bukti pembelian agar kami dapat memastikan kepemilikan."</p>
-            <Button variant="cta" full onClick={() => go('candidates', { id })}>
-              Lengkapi Data
+            {claimLocked && limitNotice}
+            <Button variant="cta" full disabled={claimLocked} onClick={() => go('candidates', { id })}>
+              {claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : 'Lengkapi Data'}
             </Button>
-            <p className="flex items-center gap-1 text-xs text-warn">
-              <Hourglass className="size-3.5" aria-hidden /> Batas 24 jam • sisa 21:40:12
-            </p>
+            {!claimLocked && (
+              <p className="flex items-center gap-1 text-xs text-warn">
+                <Hourglass className="size-3.5" aria-hidden /> Batas 24 jam • sisa 21:40:12
+              </p>
+            )}
           </div>
         )
       if (s === 'ditolak') {
-        const left = r.attempts ?? 2
+        const reason = r.rejectionNote || 'Ciri yang Anda sebutkan belum cocok dengan catatan gudang. Coba jelaskan detail lain seperti isi barang, ciri khusus, atau nomor seri.'
         return (
           <div className="mt-3 flex flex-col gap-3 rounded-2xl bg-danger-soft p-3">
             <p className="flex items-center gap-1.5 text-sm font-bold text-danger">
               <XCircle className="size-4" aria-hidden /> Klaim belum dapat disetujui
             </p>
             <p className="text-[13px] leading-5 text-ink">
-              <b>Alasan:</b> Ciri tidak sesuai. Ciri yang Anda sebutkan belum cocok dengan catatan gudang. Coba jelaskan detail lain seperti isi sleeve atau nomor seri.
+              <b>Alasan:</b> {reason}
             </p>
-            {left > 0 ? (
-              <Button variant="outline" full onClick={() => go('candidates', { id })}>
-                Ajukan Ulang (sisa {left} kesempatan)
-              </Button>
+            {claimLocked ? (
+              <>
+                <div className="rounded-xl border border-danger/25 bg-white/80 p-3 text-[13px] leading-5 text-ink">
+                  <p className="font-bold text-danger">Batas pengajuan klaim online (2x) telah tercapai</p>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Silakan datang langsung ke <b>{poskoLabel}</b> dengan membawa identitas asli (KTP/SIM) untuk verifikasi tatap muka.
+                  </p>
+                </div>
+                <Button variant="outline" full disabled>
+                  Batas Klaim Online Tercapai (2/2)
+                </Button>
+              </>
             ) : (
-              <p className="text-[13px] font-semibold text-ink">Silakan datang langsung ke Posko CS.</p>
+              <Button variant="outline" full onClick={() => go('candidates', { id })}>
+                Ajukan Ulang (sisa {remainingClaims} kesempatan)
+              </Button>
             )}
           </div>
         )
@@ -360,8 +396,10 @@ export function TrackingScreen({ id }: { id: string }) {
 
 /* ---------------- Multiple candidates ---------------- */
 export function CandidatesScreen({ id }: { id: string }) {
-  const { replace, updateReport, back } = useApp()
+  const { reports, replace, updateReport, back } = useApp()
   const toast = useToast()
+  const r = reports.find((x) => x.id === id)
+  const { claimLocked, poskoLabel } = getClaimLimitState(r)
   const [multi, setMulti] = useState(false)
   const [candsList, setCandsList] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -391,13 +429,14 @@ export function CandidatesScreen({ id }: { id: string }) {
             variant="cta"
             size="lg"
             full
-            disabled={!sel.length}
+            disabled={!sel.length || claimLocked}
             onClick={() => {
+              if (claimLocked) return
               setSkipped(candsList.map((c) => c.id).filter((x) => !sel.includes(x)))
               replace('claim', { id, candidates: sel })
             }}
           >
-            Ajukan Klaim ({sel.length || 0} barang)
+            {claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : `Ajukan Klaim (${sel.length || 0} barang)`}
           </Button>
           <Button variant="ghost" full onClick={() => setNoneDialog(true)}>
             Tidak ada yang cocok
@@ -406,6 +445,11 @@ export function CandidatesScreen({ id }: { id: string }) {
       }
     >
       <div className="flex flex-col gap-3 p-5">
+        {claimLocked && (
+          <Banner tone="danger" icon={XCircle}>
+            Batas pengajuan klaim online (2x) telah tercapai. Silakan datang langsung ke <b>{poskoLabel}</b> dengan membawa identitas asli (KTP/SIM).
+          </Banner>
+        )}
         <Banner tone="info" icon={Lock}>
           Demi keamanan, foto barang tidak ditampilkan. Pilih berdasarkan ciri umum di bawah.
         </Banner>
@@ -539,7 +583,8 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
 
   const nikErr = needNik && nik.length !== 16 ? 'NIK terdiri dari 16 digit angka.' : ''
   const ansErr = (cid: string) => ((answers[cid] ?? '').trim().length < 10 ? 'Jelaskan lebih rinci agar CS dapat memverifikasi (min. 10 karakter).' : '')
-  const valid = ktp === 'ok' && !nikErr && cands.every((c) => !ansErr(c.id)) && agree
+  const { remainingClaims, claimLocked, poskoLabel } = getClaimLimitState(r)
+  const valid = !claimLocked && ktp === 'ok' && !nikErr && cands.every((c) => !ansErr(c.id)) && agree
 
   const handleKtpFile = async (f?: File) => {
     if (!f) return
@@ -614,20 +659,25 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
             }
           }}
         >
-          {busy ? 'Mengirim...' : 'Kirim Bukti Klaim ke CS'}
+          {busy ? 'Mengirim...' : claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : 'Kirim Bukti Klaim ke CS'}
         </Button>
       }
     >
       <div className="flex flex-col gap-3 p-5">
+        {claimLocked && (
+          <Banner tone="danger" icon={XCircle}>
+            Batas pengajuan klaim online (2x) telah tercapai. Silakan datang langsung ke <b>{poskoLabel}</b> dengan membawa identitas asli (KTP/SIM).
+          </Banner>
+        )}
         <div className="flex gap-3 rounded-[20px] bg-tint p-4">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white text-primary">
             <Lock className="size-5" aria-hidden />
           </span>
           <p className="text-[13px] leading-5 text-ink">Demi keamanan (UU PDP & Anti-Fraud), foto asli barang di gudang disembunyikan. Silakan unggah bukti kepemilikan Anda.</p>
         </div>
-        {r.status === 'ditolak' && (
+        {!claimLocked && r.status === 'ditolak' && (
           <Banner tone="warn" icon={Info}>
-            Pengajuan ulang • sisa {r.attempts ?? 2} kesempatan.
+            Pengajuan ulang • sisa {remainingClaims} kesempatan.
           </Banner>
         )}
 
@@ -764,7 +814,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
         <p className="flex items-start gap-1.5 px-1 text-xs leading-5 text-muted">
           <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> Foto KTP hanya dilihat petugas CS dan dihapus otomatis setelah proses selesai.
         </p>
-        {!valid && <p className="text-center text-xs text-muted">Lengkapi foto identitas, {needNik ? 'NIK, ' : ''}jawaban ciri rahasia, dan pernyataan untuk mengirim.</p>}
+        {!claimLocked && !valid && <p className="text-center text-xs text-muted">Lengkapi foto identitas, {needNik ? 'NIK, ' : ''}jawaban ciri rahasia, dan pernyataan untuk mengirim.</p>}
       </div>
       <Dialog
         open={removeKtp}

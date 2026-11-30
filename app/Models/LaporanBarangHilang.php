@@ -95,6 +95,9 @@ class LaporanBarangHilang extends Model
         $this->loadMissing(['items.kategori', 'riwayat', 'stasiunDari', 'stasiunKe', 'pencocokan.barangTemuan.stasiunTemuan', 'klaim.barangTemuan.stasiunTemuan']);
 
         $latestKlaim = $this->klaim->sortByDesc('id')->first();
+        $rejectedClaims = $this->klaim->where('status_verifikasi', 'ditolak')->count();
+        $remainingAttempts = max(0, 2 - $rejectedClaims);
+        $latestRejectedKlaim = $this->klaim->where('status_verifikasi', 'ditolak')->sortByDesc('id')->first();
         $latestBast  = $latestKlaim ? BastPengambilan::where('klaim_id', $latestKlaim->id)->latest()->first() : null;
         $foundItem   = $latestKlaim?->barangTemuan ?? $this->pencocokan->first()?->barangTemuan;
         $originStasiun = $foundItem?->stasiunTemuan ?? $this->stasiunKe;
@@ -122,7 +125,10 @@ class LaporanBarangHilang extends Model
                 'text' => $r->keterangan,
             ])->values()->toArray(),
             'updated'    => $this->riwayat->last()?->waktu ?? $this->waktu_kejadian,
-            'attempts'   => $this->klaim->count() ?: null,
+            'attempts'        => $remainingAttempts,
+            'rejectedClaims'  => $rejectedClaims,
+            'claimLimitReached' => $rejectedClaims >= 2,
+            'rejectionNote'   => $latestRejectedKlaim?->catatan_cs,
             'bastCode'        => $latestBast?->kode,
             'qrCode'          => $latestBast?->kode_qr ?? $latestBast?->kode,
             'awb'             => $latestBast?->nomor_resi,

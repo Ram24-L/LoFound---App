@@ -67,6 +67,9 @@ export type Report = {
   history: { t: string; text: string }[]
   updated: string
   attempts?: number
+  rejectedClaims?: number
+  claimLimitReached?: boolean
+  rejectionNote?: string | null
   bastCode?: string
   qrCode?: string
   awb?: string
