@@ -40,10 +40,12 @@ class StaffLogisticsController extends Controller
                 // Failed/returned shipping statuses -> 'Bermasalah'
                 // Delivered -> 'Selesai'
                 // Has AWB & status_bayar === 'dikemas' -> 'Dikemas', else 'Dikirim'
-                $problemStatuses = ['courier_not_found', 'cancelled', 'rejected', 'disposed', 'return_in_transit', 'returned'];
+                $problemStatuses = ['courier_not_found', 'cancelled', 'rejected', 'disposed', 'return_in_transit', 'returned', 'delivery_dispute'];
                 $status = 'Menunggu Resi';
-                if ($bast->waktu_serah_terima || ($laporan && $laporan->status === 'selesai')) {
+                if ($bast->waktu_serah_terima || ($laporan && $laporan->status === 'selesai') || $bast->status_bayar === 'selesai') {
                     $status = 'Selesai';
+                } elseif ($bast->status_bayar === 'tiba' || $bast->shipping_status === 'delivered') {
+                    $status = 'Tiba di Tujuan';
                 } elseif (in_array($bast->shipping_status, $problemStatuses, true) || in_array($bast->status_bayar, ['gagal_kirim', 'retur'], true)) {
                     $status = 'Bermasalah';
                 } elseif ($bast->nomor_resi) {
@@ -151,7 +153,7 @@ class StaffLogisticsController extends Controller
             return response()->json(['message' => 'Pesanan ini bukan metode pengiriman ekspedisi.'], 422);
         }
 
-        if (! in_array($bast->status_bayar, ['lunas', 'dikemas', 'dikirim', 'retur', 'selesai'], true)) {
+        if (! in_array($bast->status_bayar, ['lunas', 'dikemas', 'dikirim', 'tiba', 'gagal_kirim', 'retur', 'selesai'], true)) {
             return response()->json([
                 'message' => 'Ongkos kirim belum dilunasi penumpang sehingga pengiriman belum dapat diproses.',
             ], 422);
@@ -165,6 +167,22 @@ class StaffLogisticsController extends Controller
 
         $user = $request->user();
         $action = $request->input('action', 'ship');
+
+        if ($action === 'pack' && ! in_array($bast->status_bayar, ['lunas', 'gagal_kirim', 'retur'], true)) {
+            return response()->json([
+                'message' => 'Resi sudah dibuat untuk pesanan ini.',
+            ], 422);
+        }
+        if ($action === 'ship' && $bast->status_bayar !== 'dikemas') {
+            return response()->json([
+                'message' => 'Pesanan harus berstatus Dikemas (resi sudah dibuat) sebelum ditandai dikirim.',
+            ], 422);
+        }
+        if ($action === 'delivered' && $bast->status_bayar !== 'dikirim') {
+            return response()->json([
+                'message' => 'Paket harus berstatus Dikirim terlebih dahulu sebelum ditandai tiba di tujuan.',
+            ], 422);
+        }
         $manualAwb = trim((string) $request->input('awb', ''));
 
         if ($action === 'pack' && $manualAwb === '' && $biteship->isConfigured()) {
@@ -200,31 +218,57 @@ class StaffLogisticsController extends Controller
 
         $bast->nomor_resi = $awb;
         if ($action === 'pack') {
+            $wasProblem = in_array($bast->status_bayar, ['gagal_kirim', 'retur'], true)
+                || in_array($bast->shipping_status, ['delivery_dispute', 'courier_not_found', 'cancelled', 'rejected', 'disposed', 'return_in_transit', 'returned'], true);
             $bast->status_bayar = 'dikemas';
+            if ($wasProblem || ! $bast->shipping_status) {
+                $bast->shipping_status = 'confirmed';
+                $history = is_array($bast->tracking_history) ? $bast->tracking_history : [];
+                $history[] = [
+                    'status'     => 'confirmed',
+                    'note'       => "Resi pengiriman ({$awb}) dibuat ulang oleh Petugas Logistik.",
+                    'updated_at' => now()->toIso8601String(),
+                ];
+                $bast->tracking_history = $history;
+            }
         } elseif ($action === 'ship') {
             $bast->status_bayar = 'dikirim';
+            if (! $bast->shipping_status || in_array($bast->shipping_status, ['confirmed', 'allocated', 'scheduled', 'picking_up'], true)) {
+                $bast->shipping_status = 'in_transit';
+            }
+            $history = is_array($bast->tracking_history) ? $bast->tracking_history : [];
+            $history[] = [
+                'status'     => 'in_transit',
+                'note'       => "Paket telah diserahkan ke kurir {$bast->kurir} dan sedang dalam pengiriman.",
+                'updated_at' => now()->toIso8601String(),
+            ];
+            $bast->tracking_history = $history;
         } elseif ($action === 'delivered') {
-            $bast->status_bayar = 'selesai';
-            $bast->waktu_serah_terima = now();
+            $bast->status_bayar = 'tiba';
+            $bast->shipping_status = 'delivered';
+            $history = is_array($bast->tracking_history) ? $bast->tracking_history : [];
+            $history[] = [
+                'status'     => 'delivered',
+                'note'       => 'Paket telah tiba di alamat tujuan. Menunggu konfirmasi penerimaan dari penumpang.',
+                'updated_at' => now()->toIso8601String(),
+            ];
+            $bast->tracking_history = $history;
         }
         $bast->save();
 
         $laporan = $bast->klaim?->laporan;
         if ($laporan) {
             if ($action === 'delivered') {
-                $laporan->update(['status' => 'selesai']);
-                if ($bast->klaim?->barangTemuan) {
-                    $bast->klaim->barangTemuan->update(['status_simpan' => 'Selesai']);
-                }
+                $laporan->update(['status' => 'dikirim']);
                 RiwayatLaporan::create([
                     'laporan_id' => $laporan->id,
                     'waktu'      => now()->format('H:i'),
-                    'keterangan' => "Paket ekspedisi ({$awb}) tiba di tujuan dan diterima penumpang. Selesai.",
+                    'keterangan' => "Paket ekspedisi ({$awb}) tiba di alamat tujuan. Menunggu konfirmasi penerimaan dari penumpang.",
                 ]);
                 NotificationService::notifyReport(
                     $laporan,
-                    'Paket Telah Tiba',
-                    "Paket ekspedisi ({$awb}) telah tiba di tujuan. Status laporan Anda kini Selesai.",
+                    'Paket Telah Tiba — Konfirmasi Penerimaan',
+                    "Paket ekspedisi ({$awb}) telah tiba di tujuan. Silakan buka halaman Pelacakan untuk mengonfirmasi bahwa barang telah Anda terima.",
                     ['details' => ['Kurir' => $bast->kurir ?: '-', 'Nomor Resi' => $awb]]
                 );
             } elseif ($action === 'ship') {
@@ -249,11 +293,11 @@ class StaffLogisticsController extends Controller
             }
         }
 
-        $actLabel = $action === 'delivered' ? 'Konfirmasi paket tiba (Selesai)' : ($action === 'ship' ? 'Serahkan ke kurir' : 'Input resi pengiriman');
+        $actLabel = $action === 'delivered' ? 'Tandai paket tiba di tujuan' : ($action === 'ship' ? 'Serahkan ke kurir' : 'Input resi pengiriman');
         AuditLog::record($user->id, $user->name . ' (Logistik)', $actLabel, "{$laporan?->kode} • Resi {$awb}");
 
         $statusLabel = match ($action) {
-            'delivered' => 'Selesai',
+            'delivered' => 'Tiba di Tujuan',
             'ship'      => 'Dikirim',
             default     => 'Dikemas',
         };
@@ -263,7 +307,7 @@ class StaffLogisticsController extends Controller
             'status'  => $statusLabel,
             'awb'     => $awb,
             'message' => $action === 'delivered'
-                ? 'Pengiriman telah selesai: Paket telah diterima penumpang.'
+                ? 'Paket ditandai telah tiba. Menunggu konfirmasi penerimaan dari penumpang.'
                 : ($action === 'ship' ? 'Ditandai sudah diserahkan ke kurir.' : 'Resi pengiriman disimpan.'),
         ]);
     }

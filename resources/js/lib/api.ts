@@ -160,6 +160,8 @@ export type SavedAddress = {
   name: string
   wa: string
   addr: string
+  kelurahan?: string
+  kecamatan?: string
   city: string
   zip: string
 }
@@ -184,7 +186,7 @@ export const authApi = {
     return res
   },
   sendOtp: async (contact: string, purpose?: 'login' | 'register' | 'reset') => {
-    return api.post<{ sent: boolean; channel?: 'email' | 'whatsapp'; live?: boolean; expires_in: number; dev_otp?: string | null }>('/api/auth/otp/send', { contact, purpose })
+    return api.post<{ sent: boolean; channel?: 'email'; live?: boolean; expires_in: number; dev_otp?: string | null }>('/api/auth/otp/send', { contact, purpose })
   },
   resetPassword: async (contact: string, otp: string, password: string, password_confirmation: string) => {
     return api.post<{ message: string }>('/api/auth/reset-password', { contact, otp, password, password_confirmation })
@@ -206,7 +208,7 @@ export const authApi = {
     if (res.token) setTabToken('passenger', res.token)
     return res
   },
-  updateProfile: (data: { name?: string; nik?: string | null; address?: SavedAddress | null; password?: string }) =>
+  updateProfile: (data: { name?: string; nik?: string | null; address?: SavedAddress | null; current_password?: string; password?: string }) =>
     api.patch<{ user: AuthUser }>('/api/auth/profile', data),
   transactions: () =>
     api.get<Array<{ id: number; bast_code: string; report_code: string; item: string; courier: string; amount: number; status: string; awb?: string; address?: string; date: string }>>('/api/transactions'),
@@ -324,6 +326,10 @@ export const reportApi = {
       history: TrackingHistoryEntry[]
       report: Report
     }>(`/api/reports/${kode}/bast/sync-shipping`),
+  confirmReceived: (kode: string) =>
+    api.post<{ report: Report }>(`/api/reports/${kode}/bast/confirm-received`),
+  reportDeliveryIssue: (kode: string, note: string) =>
+    api.post<{ report: Report }>(`/api/reports/${kode}/bast/report-issue`, { note }),
   notifications: () =>
     api.get<Array<{ id: number; report_id: string; title: string; body: string; t: string; unread: boolean }>>('/api/notifications'),
 }

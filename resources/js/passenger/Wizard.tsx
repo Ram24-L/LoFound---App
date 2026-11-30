@@ -28,8 +28,29 @@ const parseIndoDate = (s: string): Date => {
   return new Date()
 }
 
-type Item = { name: string; category: string; color: string }
-const EMPTY_ITEM: Item = { name: '', category: '', color: '' }
+type Item = {
+  name: string
+  category: string
+  color: string
+  cashApprox?: boolean
+  cashNominal?: string
+  cashMin?: string
+  cashMax?: string
+}
+const EMPTY_ITEM: Item = { name: '', category: '', color: '', cashApprox: false, cashNominal: '', cashMin: '', cashMax: '' }
+const fmtRp = (digits: string) => {
+  const n = Number(digits.replace(/\D/g, ''))
+  return n > 0 ? n.toLocaleString('id-ID') : ''
+}
+const buildCashName = (it: Partial<Item>) => {
+  if (it.cashApprox) {
+    const min = fmtRp(it.cashMin || '')
+    const max = fmtRp(it.cashMax || '')
+    return min && max ? `Uang Tunai (Kisaran Rp ${min} - Rp ${max})` : ''
+  }
+  const nom = fmtRp(it.cashNominal || '')
+  return nom ? `Uang Tunai Rp ${nom}` : ''
+}
 const toMin = (t: string) => {
   const [h, m] = t.split(':').map(Number)
   return h * 60 + m
@@ -49,6 +70,7 @@ export function WizardScreen() {
   const [secret, setSecret] = useState('')
   const [photo, setPhoto] = useState<{ name: string; size: string } | null>(null)
   const [photoUrl, setPhotoUrl] = useState<string | null>(null)
+  const [cashHasWrapper, setCashHasWrapper] = useState(false)
   const [notify, setNotify] = useState(true)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [limitMsg, setLimitMsg] = useState('')
@@ -79,7 +101,19 @@ export function WizardScreen() {
     const er: Record<string, string> = {}
     items.forEach((it, i) => {
       if (!it.category) er[`cat${i}`] = 'Pilih salah satu kategori.'
-      if (it.name.trim().length < 5) er[`name${i}`] = 'Tulis nama dan merek barang (min. 5 karakter).'
+      if (it.category === 'Uang Tunai') {
+        if (it.cashApprox) {
+          const min = Number((it.cashMin || '').replace(/\D/g, ''))
+          const max = Number((it.cashMax || '').replace(/\D/g, ''))
+          if (!min || !max) er[`name${i}`] = 'Isi kisaran nominal minimum dan maksimum.'
+          else if (max < min) er[`name${i}`] = 'Nominal maksimum harus lebih besar atau sama dengan minimum.'
+        } else {
+          const nom = Number((it.cashNominal || '').replace(/\D/g, ''))
+          if (!nom) er[`name${i}`] = 'Masukkan nominal uang tunai.'
+        }
+      } else if (it.name.trim().length < 5) {
+        er[`name${i}`] = 'Tulis nama dan merek barang (min. 5 karakter).'
+      }
     })
     setErrors(er)
     const firstBad = items.findIndex((_, i) => er[`cat${i}`] || er[`name${i}`])
@@ -108,11 +142,12 @@ export function WizardScreen() {
     setBusy(true)
     setFailed(false)
     try {
+      const allCash = items.length > 0 && items.every((it) => it.category === 'Uang Tunai')
       const res = await reportApi.create({
         items: items.map((it) => ({
-          name: it.name,
+          name: it.category === 'Uang Tunai' ? buildCashName(it) || it.name : it.name,
           category: it.category,
-          color: it.color || 'Hitam',
+          color: it.category === 'Uang Tunai' ? '-' : (it.color || 'Hitam'),
         })),
         from: route.from,
         to: route.to,
@@ -121,7 +156,7 @@ export function WizardScreen() {
         position: position || 'Tidak diketahui',
         secret: secret || '',
         notify,
-        photo_url: photoUrl || undefined,
+        photo_url: (allCash && !cashHasWrapper) ? undefined : (photoUrl || undefined),
       })
       const rep = res.report
       setReports((rs) => [rep, ...rs])
@@ -301,7 +336,18 @@ export function WizardScreen() {
                         </p>
                         <div role="group" aria-labelledby={`cat-l-${i}`} className="flex flex-wrap gap-2">
                           {CATEGORIES.map((c) => (
-                            <Pill key={c} active={it.category === c} onClick={() => setItem(i, { category: c })}>
+                            <Pill
+                              key={c}
+                              active={it.category === c}
+                              onClick={() => {
+                                if (c === 'Uang Tunai') {
+                                  const next: Item = { ...it, category: c, color: '-', name: buildCashName(it) }
+                                  setItem(i, next)
+                                } else {
+                                  setItem(i, { category: c, ...(it.category === 'Uang Tunai' ? { name: '', color: '' } : {}) })
+                                }
+                              }}
+                            >
                               {c}
                             </Pill>
                           ))}
@@ -319,13 +365,89 @@ export function WizardScreen() {
                           </Banner>
                         )}
                       </div>
-                      <Field label="Nama & Merek Barang" required counter={`${it.name.length}/80`} error={errors[`name${i}`]}>
-                        {(a) => <input {...a} maxLength={80} value={it.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="MacBook Air M2 Silver + Sleeve Hitam" className={inputCls(!!errors[`name${i}`]) + ' h-12'} />}
-                      </Field>
-                      <div>
-                        <p className="mb-1 text-xs font-semibold text-muted">Warna Dominan</p>
-                        <ColorSwatches value={it.color} onChange={(c) => setItem(i, { color: c })} />
-                      </div>
+                      {it.category === 'Uang Tunai' ? (
+                        <div className="flex flex-col gap-3">
+                          <label className="flex cursor-pointer items-center gap-2.5 text-xs font-semibold text-ink">
+                            <input
+                              type="checkbox"
+                              checked={!!it.cashApprox}
+                              onChange={(e) => {
+                                const approx = e.target.checked
+                                const next = { ...it, cashApprox: approx }
+                                setItem(i, { cashApprox: approx, name: buildCashName(next) })
+                              }}
+                              className="size-4 rounded border-line text-primary focus:ring-primary"
+                            />
+                            Tidak tahu nominal pasti (isi perkiraan / kisaran)
+                          </label>
+                          {!it.cashApprox ? (
+                            <Field label="Nominal Uang Tunai" required error={errors[`name${i}`]}>
+                              {(a) => (
+                                <div className="relative">
+                                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-muted">Rp</span>
+                                  <input
+                                    {...a}
+                                    inputMode="numeric"
+                                    value={fmtRp(it.cashNominal || '')}
+                                    onChange={(e) => {
+                                      const digits = e.target.value.replace(/\D/g, '')
+                                      const next = { ...it, cashNominal: digits }
+                                      setItem(i, { cashNominal: digits, name: buildCashName(next) })
+                                    }}
+                                    placeholder="250.000"
+                                    className={inputCls(!!errors[`name${i}`]) + ' h-12 pl-10 font-semibold tabular-nums'}
+                                  />
+                                </div>
+                              )}
+                            </Field>
+                          ) : (
+                            <Field label="Kisaran Nominal Uang Tunai" required error={errors[`name${i}`]}>
+                              {() => (
+                                <div className="grid grid-cols-2 gap-2.5">
+                                  <div className="relative">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted">Rp</span>
+                                    <input
+                                      inputMode="numeric"
+                                      value={fmtRp(it.cashMin || '')}
+                                      onChange={(e) => {
+                                        const digits = e.target.value.replace(/\D/g, '')
+                                        const next = { ...it, cashMin: digits }
+                                        setItem(i, { cashMin: digits, name: buildCashName(next) })
+                                      }}
+                                      placeholder="Min (200.000)"
+                                      className={inputCls(!!errors[`name${i}`]) + ' h-12 pl-9 text-sm font-semibold tabular-nums'}
+                                    />
+                                  </div>
+                                  <div className="relative">
+                                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-muted">Rp</span>
+                                    <input
+                                      inputMode="numeric"
+                                      value={fmtRp(it.cashMax || '')}
+                                      onChange={(e) => {
+                                        const digits = e.target.value.replace(/\D/g, '')
+                                        const next = { ...it, cashMax: digits }
+                                        setItem(i, { cashMax: digits, name: buildCashName(next) })
+                                      }}
+                                      placeholder="Max (300.000)"
+                                      className={inputCls(!!errors[`name${i}`]) + ' h-12 pl-9 text-sm font-semibold tabular-nums'}
+                                    />
+                                  </div>
+                                </div>
+                              )}
+                            </Field>
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          <Field label="Nama & Merek Barang" required counter={`${it.name.length}/80`} error={errors[`name${i}`]}>
+                            {(a) => <input {...a} maxLength={80} value={it.name} onChange={(e) => setItem(i, { name: e.target.value })} placeholder="MacBook Air M2 Silver + Sleeve Hitam" className={inputCls(!!errors[`name${i}`]) + ' h-12'} />}
+                          </Field>
+                          <div>
+                            <p className="mb-1 text-xs font-semibold text-muted">Warna Dominan</p>
+                            <ColorSwatches value={it.color} onChange={(c) => setItem(i, { color: c })} />
+                          </div>
+                        </>
+                      )}
                     </div>
                   )}
                 </section>
@@ -438,13 +560,38 @@ export function WizardScreen() {
                       setSecret(e.target.value)
                       setErrors((er) => ({ ...er, secret: '' }))
                     }}
-                    placeholder="Contoh: stiker khusus, isi tas, wallpaper, goresan, nomor seri"
+                    placeholder={
+                      items.some((it) => it.category === 'Uang Tunai')
+                        ? 'Contoh: dibungkus amplop putih/cokelat, di dalam dompet, diikat karet, pecahan Rp 100.000/Rp 50.000, atau hanya uang tunai saja'
+                        : 'Contoh: stiker khusus, isi tas, wallpaper, goresan, nomor seri'
+                    }
                     className={inputCls(!!errors.secret) + ' resize-none py-3'}
                   />
                 )}
               </Field>
+              {items.every((it) => it.category === 'Uang Tunai') && (
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-tint/60 px-3 py-2.5 text-xs font-semibold text-ink">
+                  <input
+                    type="checkbox"
+                    checked={cashHasWrapper}
+                    onChange={(e) => {
+                      const has = e.target.checked
+                      setCashHasWrapper(has)
+                      if (!has) {
+                        setPhoto(null)
+                        setPhotoUrl(null)
+                      }
+                    }}
+                    className="size-4 rounded border-line text-primary focus:ring-primary"
+                  />
+                  Uang memiliki pembungkus (amplop / dompet / plastik) — tambahkan foto referensi
+                </label>
+              )}
+              {(!items.every((it) => it.category === 'Uang Tunai') || cashHasWrapper) && (
               <div>
-                <p className="mb-1.5 text-xs font-semibold text-muted">Upload Foto Referensi</p>
+                <p className="mb-1.5 text-xs font-semibold text-muted">
+                  {items.some((it) => it.category === 'Uang Tunai') ? 'Upload Foto Referensi Pembungkus / Amplop' : 'Upload Foto Referensi'}
+                </p>
                 <input ref={fileRef} type="file" accept="image/*" className="sr-only" aria-label="Pilih foto referensi" onChange={(e) => onPhoto(e.target.files?.[0])} />
                 {photo ? (
                   <div className="flex items-center gap-3 overflow-hidden rounded-2xl bg-tint p-3">
@@ -479,7 +626,8 @@ export function WizardScreen() {
                   )}
                 </div>
               </div>
-              <Toggle checked={notify} onChange={setNotify} label="Aktifkan Notifikasi Otomatis WA / Email" description="Kami kabari begitu ada barang yang cocok." />
+              )}
+              <Toggle checked={notify} onChange={setNotify} label="Aktifkan Notifikasi Otomatis Email" description="Kami kabari lewat email begitu ada barang yang cocok." />
             </section>
           </>
         )}
@@ -735,7 +883,7 @@ export function WizardSuccess({ id, count = 1 }: { id: string; count?: number })
           ))}
         </div>
       )}
-      <p className="max-w-72 text-[13px] leading-5 text-muted">Petugas CS di sepanjang rute akan mulai mencari. Kami kabari lewat WhatsApp/Email begitu ada kecocokan.</p>
+      <p className="max-w-72 text-[13px] leading-5 text-muted">Petugas CS di sepanjang rute akan mulai mencari. Kami kabari lewat Email begitu ada kecocokan.</p>
       <div className="mt-4 flex w-full flex-col gap-2">
         <Button variant="cta" size="lg" full onClick={() => replace('tracking', { id })}>
           Lacak Laporan

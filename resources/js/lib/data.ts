@@ -381,7 +381,7 @@ export type Shipment = {
   destination_postal_code?: string | null
   ongkir?: number
   paid: string
-  status: 'Menunggu Resi' | 'Dikemas' | 'Dikirim' | 'Selesai' | 'Bermasalah'
+  status: 'Menunggu Resi' | 'Dikemas' | 'Dikirim' | 'Tiba di Tujuan' | 'Selesai' | 'Bermasalah'
   payment_status?: string | null
   awb?: string
   biteship_order_id?: string | null

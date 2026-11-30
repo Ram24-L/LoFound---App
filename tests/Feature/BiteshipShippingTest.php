@@ -282,8 +282,15 @@ class BiteshipShippingTest extends TestCase
         ]);
         $webhookRes->assertOk()->assertJsonPath('ok', true);
 
-        $this->assertSame('selesai', $bast->fresh()->status_bayar);
+        $this->assertSame('tiba', $bast->fresh()->status_bayar);
         $this->assertSame('delivered', $bast->fresh()->shipping_status);
+        $this->assertSame('dikirim', $laporan->fresh()->status);
+
+        // Passenger confirms receipt to complete the order
+        $confirmRes = $this->actingAs($passenger)->postJson("/api/reports/{$laporan->kode}/bast/confirm-received");
+        $confirmRes->assertOk()->assertJsonPath('report.status', 'selesai');
+
+        $this->assertSame('selesai', $bast->fresh()->status_bayar);
         $this->assertSame('selesai', $laporan->fresh()->status);
         $this->assertSame('Selesai', $temuan->fresh()->status_simpan);
     }
@@ -292,7 +299,7 @@ class BiteshipShippingTest extends TestCase
     {
         config()->set('services.shipping.webhook_secret', null);
 
-        [, , $laporan, $klaim, $temuan] = $this->seedApprovedScenario();
+        [$passenger, , $laporan, $klaim, $temuan] = $this->seedApprovedScenario();
 
         $bast = BastPengambilan::create([
             'kode'                    => 'BAST-2026-952',
@@ -337,7 +344,7 @@ class BiteshipShippingTest extends TestCase
         $this->assertSame('dikirim', $bast->fresh()->status_bayar);
         $this->assertSame('dikirim', $laporan->fresh()->status);
 
-        // Final delivered webhook completes order
+        // Final delivered webhook marks arrival; passenger confirmation completes order
         $this->postJson('/api/webhooks/shipping', [
             'event'               => 'order.status',
             'order_id'            => '5dd6da88f43bd430ecd5aa2e',
@@ -347,6 +354,14 @@ class BiteshipShippingTest extends TestCase
         ])->assertOk();
 
         $this->assertSame('delivered', $bast->fresh()->shipping_status);
+        $this->assertSame('tiba', $bast->fresh()->status_bayar);
+        $this->assertSame('dikirim', $laporan->fresh()->status);
+
+        $this->actingAs($passenger)
+            ->postJson("/api/reports/{$laporan->kode}/bast/confirm-received")
+            ->assertOk()
+            ->assertJsonPath('report.status', 'selesai');
+
         $this->assertSame('selesai', $bast->fresh()->status_bayar);
         $this->assertSame('selesai', $laporan->fresh()->status);
         $this->assertSame('Selesai', $temuan->fresh()->status_simpan);

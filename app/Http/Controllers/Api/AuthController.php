@@ -228,22 +228,25 @@ class AuthController
         $user = $request->user();
 
         $request->validate([
-            'name'     => 'nullable|string|max:100',
-            'nik'      => 'nullable|string|max:20',
-            'address'  => 'nullable|array',
-            'password' => 'nullable|string|min:8',
+            'name'             => 'nullable|string|max:100',
+            'address'          => 'nullable|array',
+            'current_password' => 'nullable|string',
+            'password'         => 'nullable|string|min:8',
         ]);
 
         if ($request->filled('name')) {
             $user->name = $request->input('name');
         }
-        if ($request->has('nik')) {
-            $user->nik = $request->input('nik');
-        }
         if ($request->has('address')) {
             $user->address = $request->input('address');
         }
         if ($request->filled('password')) {
+            $currentPw = (string) $request->input('current_password', '');
+            if ($currentPw === '' || ! Hash::check($currentPw, $user->password)) {
+                throw ValidationException::withMessages([
+                    'current_password' => ['Kata sandi lama tidak sesuai.'],
+                ]);
+            }
             $user->password = $request->input('password');
         }
 

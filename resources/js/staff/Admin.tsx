@@ -303,7 +303,7 @@ export function MasterDataPage() {
       <div className="mb-4">
         <Tabs
           value={tab}
-          onChange={setTab}
+          onChange={(v) => setTab(v as 'cat' | 'st' | 'user')}
           items={[
             { v: 'cat', l: 'Kategori Barang' },
             { v: 'st', l: 'Stasiun' },
@@ -675,7 +675,7 @@ export function MasterDataPage() {
               />
             )}
           </Field>
-          <Field label="No. Telepon / WA Posko">
+          <Field label="No. Telepon Posko">
             {(a) => (
               <input
                 {...a}

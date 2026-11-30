@@ -32,14 +32,11 @@ class OtpService
 
         NotificationService::sendOtp($contact, $code);
 
-        $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
-        $isLiveChannel = $isEmail
-            ? ! in_array(config('mail.default'), ['log', 'array', null, ''], true)
-            : ! empty(config('services.whatsapp.token'));
+        $isLiveChannel = ! in_array(config('mail.default'), ['log', 'array', null, ''], true);
 
         return [
             'sent'       => true,
-            'channel'    => $isEmail ? 'email' : 'whatsapp',
+            'channel'    => 'email',
             'live'       => $isLiveChannel,
             'expires_in' => 300,
             'dev_otp'    => app()->environment('local', 'testing') && ! $isLiveChannel ? $code : null,

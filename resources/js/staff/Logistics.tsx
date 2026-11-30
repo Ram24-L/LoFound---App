@@ -145,11 +145,11 @@ export function ShippingQueuePage() {
     try {
       const bastId = r.id ?? 1
       await staffApi.logistics.shipOrder(bastId, r.awb || 'KALOG-RESISYSTEM', 'delivered')
-      setRows((rs) => rs.map((x) => (x.no === r.no ? { ...x, status: 'Selesai', shipping_status: 'delivered' } : x)))
-      toast('Pengiriman telah selesai: Paket diterima di tujuan.')
+      setRows((rs) => rs.map((x) => (x.no === r.no ? { ...x, status: 'Tiba di Tujuan', shipping_status: 'delivered' } : x)))
+      toast('Paket ditandai telah tiba. Menunggu konfirmasi penerimaan dari penumpang.')
       fetchShipments()
     } catch (error: any) {
-      toast(error.message || 'Gagal menyelesaikan pengiriman.', { tone: 'danger' })
+      toast(error.message || 'Gagal memperbarui status tiba.', { tone: 'danger' })
     }
   }
 
@@ -188,6 +188,7 @@ export function ShippingQueuePage() {
               { v: 'Menunggu Resi', l: `Menunggu Resi (${count('Menunggu Resi')})` },
               { v: 'Dikemas', l: `Dikemas (${count('Dikemas')})` },
               { v: 'Dikirim', l: `Dikirim (${count('Dikirim')})` },
+              { v: 'Tiba di Tujuan', l: `Tiba di Tujuan (${count('Tiba di Tujuan')})` },
               { v: 'Bermasalah', l: `Kendala (${count('Bermasalah')})` },
               { v: 'Selesai', l: `Pengiriman Selesai (${count('Selesai')})` },
             ]}
@@ -298,9 +299,6 @@ export function ShippingQueuePage() {
                               <Button size="sm" variant="primary" onClick={() => handleMarkShipped(r)}>
                                 Tandai Dikirim
                               </Button>
-                              <Button size="sm" variant="success" onClick={() => handleMarkDelivered(r)}>
-                                Konfirmasi Tiba
-                              </Button>
                               {(r.biteship_order_id || r.biteship_tracking_id) && (
                                 <Button
                                   size="sm"
@@ -316,7 +314,7 @@ export function ShippingQueuePage() {
                           ) : r.status === 'Dikirim' ? (
                             <>
                               <Button size="sm" variant="success" onClick={() => handleMarkDelivered(r)}>
-                                Konfirmasi Tiba
+                                Tandai Paket Tiba
                               </Button>
                               {(r.biteship_order_id || r.biteship_tracking_id) && (
                                 <Button
@@ -330,6 +328,8 @@ export function ShippingQueuePage() {
                                 </Button>
                               )}
                             </>
+                          ) : r.status === 'Tiba di Tujuan' ? (
+                            <span className="text-xs font-medium text-muted">Menunggu konfirmasi penumpang</span>
                           ) : null}
                         </div>
                       </td>

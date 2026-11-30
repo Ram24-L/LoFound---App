@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import jsQR from 'jsqr'
 import { AlertCircle, AlertTriangle, Archive, ArrowLeft, Camera, Check, CheckCircle2, ChevronDown, Clock, Flag, Info, Keyboard, Link2, Lock, MessageSquare, Pencil, Plus, QrCode, RefreshCw, Scale, ScanLine, Search, ShieldCheck, UserCheck, Users, X, XCircle } from 'lucide-react'
 import { COLORS, type Claim, type InvItem, type InvStatus } from '../lib/data'
 import { Badge, Banner, Button, CategoryBadge, Checkbox, cx, EmptyState, Field, inputCls, rupiah, useCategories, useStations, useToast } from '../lib/ui'
@@ -184,6 +185,15 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
         }
       : blank
   )
+  const isCash = f.cat === 'Uang Tunai'
+  const [cashHasWrapper, setCashHasWrapper] = useState(Boolean((edit?.secret as any)?.photo))
+  const [cashNominalDigits, setCashNominalDigits] = useState(() => {
+    if (edit?.cat === 'Uang Tunai') {
+      const m = edit.name.replace(/\./g, '').match(/\d+/)
+      return m ? m[0] : String(edit.estimatedValue ?? '')
+    }
+    return ''
+  })
   const isPresetColor = !f.color || COLORS.some((c) => c.name === f.color)
   const [customColorMode, setCustomColorMode] = useState(!isPresetColor)
   const [customHex, setCustomHex] = useState('#318FB5')
@@ -218,8 +228,14 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
   const save = async () => {
     const er: Record<string, string> = {}
     if (!f.cat) er.cat = 'Pilih salah satu kategori.'
-    if (f.name.trim().length < 3) er.name = 'Kolom ini wajib diisi.'
-    if (!edit && !f.photo_url) er.photo = 'Foto asli barang wajib diunggah oleh petugas.'
+    if (isCash) {
+      if (!Number(cashNominalDigits)) er.name = 'Masukkan nominal uang tunai.'
+    } else if (f.name.trim().length < 3) {
+      er.name = 'Kolom ini wajib diisi.'
+    }
+    if (!edit && (!isCash || cashHasWrapper) && !f.photo_url) {
+      er.photo = 'Foto asli barang wajib diunggah oleh petugas.'
+    }
 
     const wg = Number(f.weight_grams)
     if (!f.weight_grams || Number.isNaN(wg) || wg < 50 || wg > 50000) {
@@ -304,7 +320,27 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
       <div className="grid grid-cols-2 gap-4">
         <Field label="Kategori" required error={errors.cat}>
           {(a) => (
-            <select {...a} disabled={pub} value={f.cat} onChange={(e) => set('cat', e.target.value)} className={inputCls(!!errors.cat) + ' h-11 disabled:opacity-60'}>
+            <select
+              {...a}
+              disabled={pub}
+              value={f.cat}
+              onChange={(e) => {
+                const nextCat = e.target.value
+                if (nextCat === 'Uang Tunai') {
+                  const nom = Number(cashNominalDigits)
+                  setF({
+                    ...f,
+                    cat: nextCat,
+                    color: '-',
+                    name: nom > 0 ? `Uang Tunai Rp ${nom.toLocaleString('id-ID')}` : '',
+                    estimated_value: nom > 0 ? String(nom) : f.estimated_value,
+                  })
+                } else {
+                  setF({ ...f, cat: nextCat, ...(f.cat === 'Uang Tunai' ? { name: '', color: 'Hitam' } : {}) })
+                }
+              }}
+              className={inputCls(!!errors.cat) + ' h-11 disabled:opacity-60'}
+            >
               <option value="">Pilih kategori</option>
               {CATEGORIES.map((c) => (
                 <option key={c}>{c}</option>
@@ -312,9 +348,38 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
             </select>
           )}
         </Field>
-        <Field label="Nama Umum" required error={errors.name}>
-          {(a) => <input {...a} disabled={pub} value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Laptop silver" className={inputCls(!!errors.name) + ' h-11 disabled:opacity-60'} />}
-        </Field>
+        {isCash ? (
+          <Field label="Nominal Uang Tunai" required error={errors.name}>
+            {(a) => (
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-muted">Rp</span>
+                <input
+                  {...a}
+                  disabled={pub}
+                  inputMode="numeric"
+                  value={Number(cashNominalDigits) > 0 ? Number(cashNominalDigits).toLocaleString('id-ID') : ''}
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '')
+                    setCashNominalDigits(digits)
+                    const nom = Number(digits)
+                    setF({
+                      ...f,
+                      name: nom > 0 ? `Uang Tunai Rp ${nom.toLocaleString('id-ID')}` : '',
+                      estimated_value: nom > 0 ? String(nom) : f.estimated_value,
+                    })
+                  }}
+                  placeholder="250.000"
+                  className={inputCls(!!errors.name) + ' h-11 pl-10 font-semibold tabular-nums disabled:opacity-60'}
+                />
+              </div>
+            )}
+          </Field>
+        ) : (
+          <Field label="Nama Umum" required error={errors.name}>
+            {(a) => <input {...a} disabled={pub} value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="Laptop silver" className={inputCls(!!errors.name) + ' h-11 disabled:opacity-60'} />}
+          </Field>
+        )}
+        {!isCash && (
         <Field label="Warna">
           {(a) => (
             <div className="flex flex-col gap-2">
@@ -361,6 +426,7 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
             </div>
           )}
         </Field>
+        )}
         <Field label="Stasiun Temu">
           {(a) => (
             <StaffStationDropdown
@@ -386,16 +452,45 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
         </h3>
         <p className="mb-4 text-xs font-semibold text-primary-dark">Tidak ditampilkan ke publik. Dipakai untuk Blind Verification.</p>
         <div className="flex flex-col gap-4">
-          <Field label="Detail Ciri Barang">{(a) => <textarea {...a} disabled={pub} rows={2} value={f.detail} onChange={(e) => set('detail', e.target.value)} placeholder="Merek, isi, stiker, goresan" className={inputCls() + ' resize-none bg-white py-2.5 disabled:opacity-60'} />}</Field>
+          <Field label="Detail Ciri Barang">
+            {(a) => (
+              <textarea
+                {...a}
+                disabled={pub}
+                rows={2}
+                value={f.detail}
+                onChange={(e) => set('detail', e.target.value)}
+                placeholder={isCash ? 'Pecahan uang, amplop/pembungkus, ikatan karet, atau hanya uang tunai saja' : 'Merek, isi, stiker, goresan'}
+                className={inputCls() + ' resize-none bg-white py-2.5 disabled:opacity-60'}
+              />
+            )}
+          </Field>
+          {isCash && (
+            <label className="flex cursor-pointer items-center gap-2.5 rounded-xl bg-white px-3 py-2 text-xs font-semibold text-ink">
+              <input
+                type="checkbox"
+                disabled={pub}
+                checked={cashHasWrapper}
+                onChange={(e) => {
+                  const has = e.target.checked
+                  setCashHasWrapper(has)
+                  if (!has) set('photo_url', '')
+                }}
+                className="size-4 rounded border-line text-primary focus:ring-primary"
+              />
+              Uang memiliki pembungkus (amplop / dompet / plastik) — unggah foto pembungkus
+            </label>
+          )}
           <div className="grid grid-cols-2 gap-4">
             <Field label="Nomor Seri" error={errors.serial}>
               {(a) => <input {...a} disabled={pub} value={f.serial} onChange={(e) => set('serial', e.target.value)} placeholder="C02XK1ZJ7QX2" className={inputCls(!!errors.serial) + ' h-11 bg-white font-mono disabled:opacity-60'} />}
             </Field>
             <Field label="Lokasi Loker">{(a) => <input {...a} disabled={pub} value={f.locker} onChange={(e) => set('locker', e.target.value)} placeholder="Loker B-04" className={inputCls() + ' h-11 bg-white disabled:opacity-60'} />}</Field>
           </div>
+          {(!isCash || cashHasWrapper) && (
           <div>
             <p className="mb-1.5 text-xs font-semibold text-muted">
-              Foto Asli Barang <span className="text-cta">*</span>
+              {isCash ? 'Foto Pembungkus / Amplop Uang' : 'Foto Asli Barang'} <span className="text-cta">*</span>
             </p>
             <input
               ref={fileRef}
@@ -433,6 +528,7 @@ function ItemDrawer({ open, onClose, edit }: { open: boolean; onClose: () => voi
               </p>
             )}
           </div>
+          )}
           <Field label="Catatan CS">{(a) => <textarea {...a} rows={2} value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Kondisi barang, saksi, dll." className={inputCls() + ' resize-none bg-white py-2.5'} />}</Field>
         </div>
       </div>
@@ -1382,6 +1478,7 @@ export function ClaimsPage() {
 }
 
 const CHECKS = ['Nomor seri cocok', 'Isi tas / detail cocok', 'Warna dominan cocok', 'Identitas sesuai NIK']
+const CASH_CHECKS = ['Nominal / kisaran cocok', 'Pecahan & pembungkus/amplop cocok', 'Rute & waktu kejadian cocok', 'Identitas sesuai NIK']
 
 function VerifyModal({ claim, onClose }: { claim: Claim; onClose: () => void }) {
   const { setClaims, inventory, setInventory, refreshDashboard } = useStaff()
@@ -1596,7 +1693,7 @@ function VerifyModal({ claim, onClose }: { claim: Claim; onClose: () => void }) 
               <ShieldCheck className="size-4 text-primary" aria-hidden /> Checklist Kecocokan
             </h3>
             <p className="mb-2 text-xs text-muted">Centang poin yang sesuai antara kedua sisi.</p>
-            {CHECKS.map((c) => (
+            {((claim.category || item?.cat) === 'Uang Tunai' ? CASH_CHECKS : CHECKS).map((c) => (
               <Checkbox key={c} checked={checks.includes(c)} onChange={(v) => setChecks((s) => (v ? [...s, c] : s.filter((x) => x !== c)))}>
                 {c}
               </Checkbox>
@@ -1714,13 +1811,40 @@ export function HandoverPage() {
   const { refreshDashboard } = useStaff()
   const toast = useToast()
   const [scan, setScan] = useState<'idle' | 'scanning' | 'valid' | 'invalid' | 'used' | 'shipping' | 'done'>('idle')
-  const [code, setCode] = useState('KCI-2026-089')
+  const [code, setCode] = useState('')
   const [pendingBasts, setPendingBasts] = useState<Array<{ kode: string; qr: string; report?: string; owner: string; item: string }>>([])
   const [bastData, setBastData] = useState<any>(null)
   const [verified, setVerified] = useState(false)
   const [proxy, setProxy] = useState(false)
   const [proxyDocs, setProxyDocs] = useState({ letter: false, ktp: false })
   const [busy, setBusy] = useState(false)
+  const [cameraOn, setCameraOn] = useState(false)
+  const [cameraError, setCameraError] = useState<string | null>(null)
+
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
+  const rafRef = useRef<number | null>(null)
+  const usbInputRef = useRef<HTMLInputElement | null>(null)
+
+  const stopCamera = () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current)
+      rafRef.current = null
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null
+    }
+    setCameraOn(false)
+  }
+
+  useEffect(() => {
+    return () => stopCamera()
+  }, [])
 
   useEffect(() => {
     const loadBasts = () => {
@@ -1728,9 +1852,6 @@ export function HandoverPage() {
         .then((res) => {
           if (res.pending_basts) {
             setPendingBasts(res.pending_basts)
-            if (res.pending_basts.length > 0 && code === 'KCI-2026-089') {
-              setCode(res.pending_basts[0].kode)
-            }
           }
         })
         .catch(() => {})
@@ -1741,15 +1862,96 @@ export function HandoverPage() {
   }, [])
 
   const runWithCode = async (targetCode: string) => {
-    setCode(targetCode)
+    const clean = targetCode.trim()
+    if (!clean) {
+      toast('Masukkan atau pindai kode BAST / QR terlebih dahulu.', { tone: 'danger' })
+      return
+    }
+    setCode(clean)
     setScan('scanning')
     setVerified(false)
     try {
-      const res = await staffApi.cs.handover(targetCode.trim(), false)
+      const res = await staffApi.cs.handover(clean, false)
       setScan(res.result as any)
       if (res.bast) setBastData(res.bast)
     } catch (error: any) {
       setScan('invalid')
+    }
+  }
+
+  const startCamera = async () => {
+    setCameraError(null)
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraError('Kamera tidak tersedia pada browser atau koneksi ini. Gunakan HTTPS/localhost dan izinkan akses kamera.')
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false,
+      })
+      streamRef.current = stream
+      setCameraOn(true)
+
+      const video = videoRef.current
+      if (!video) return
+      video.srcObject = stream
+      await video.play()
+
+      const DetectorCtor = (window as any).BarcodeDetector
+      const detector = DetectorCtor ? new DetectorCtor({ formats: ['qr_code'] }) : null
+      let lastDecodeAt = 0
+
+      const scanFrame = async (ts: number) => {
+        if (!streamRef.current || !videoRef.current) return
+        if (videoRef.current.readyState >= 2 && videoRef.current.videoWidth > 0 && ts - lastDecodeAt >= 120) {
+          lastDecodeAt = ts
+          try {
+            let decoded: string | null = null
+            if (detector) {
+              const codes = await detector.detect(videoRef.current)
+              if (codes && codes.length > 0 && codes[0].rawValue) {
+                decoded = String(codes[0].rawValue)
+              }
+            }
+            if (!decoded && canvasRef.current) {
+              const canvas = canvasRef.current
+              const w = videoRef.current.videoWidth
+              const h = videoRef.current.videoHeight
+              if (canvas.width !== w) canvas.width = w
+              if (canvas.height !== h) canvas.height = h
+              const ctx = canvas.getContext('2d', { willReadFrequently: true })
+              if (ctx) {
+                ctx.drawImage(videoRef.current, 0, 0, w, h)
+                const img = ctx.getImageData(0, 0, w, h)
+                const qr = jsQR(img.data, w, h, { inversionAttempts: 'attemptBoth' })
+                if (qr?.data) decoded = qr.data
+              }
+            }
+            if (decoded && decoded.trim()) {
+              stopCamera()
+              toast('QR Code terdeteksi!')
+              await runWithCode(decoded.trim())
+              return
+            }
+          } catch {
+            // ignore transient frame decode error and continue scanning
+          }
+        }
+        rafRef.current = requestAnimationFrame(scanFrame)
+      }
+
+      rafRef.current = requestAnimationFrame(scanFrame)
+    } catch (err: any) {
+      stopCamera()
+      const name = err?.name || ''
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setCameraError('Izin kamera ditolak. Izinkan akses kamera pada browser Anda lalu coba lagi.')
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setCameraError('Kamera tidak ditemukan pada perangkat ini.')
+      } else {
+        setCameraError(err?.message || 'Gagal mengakses kamera perangkat.')
+      }
     }
   }
 
@@ -1780,20 +1982,49 @@ export function HandoverPage() {
         <Panel title="Pemindai">
           <div className="p-5">
             <div className="relative mx-auto flex aspect-[4/3] items-center justify-center overflow-hidden rounded-2xl bg-[#0f2533]">
-              <div className="absolute inset-[18%] rounded-2xl border-[3px] border-dashed border-accent/80" aria-hidden />
-              {scan === 'scanning' && <div className="lf-scanline absolute inset-x-[18%] h-0.5 bg-coral shadow-[0_0_12px_#F47C6D]" aria-hidden />}
-              <div className="relative text-center text-white/80">
-                <ScanLine className="mx-auto size-10" aria-hidden />
-                <p className="mt-2 text-sm font-semibold" aria-live="polite">
-                  {scan === 'scanning' ? 'Memindai...' : 'Arahkan QR ke kamera atau gunakan scanner USB'}
-                </p>
-              </div>
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={cx('h-full w-full object-cover', !cameraOn && 'hidden')}
+              />
+              <canvas ref={canvasRef} className="hidden" />
+              <div className="pointer-events-none absolute inset-[18%] rounded-2xl border-[3px] border-dashed border-accent/80" aria-hidden />
+              {(scan === 'scanning' || cameraOn) && (
+                <div className="lf-scanline pointer-events-none absolute inset-x-[18%] h-0.5 bg-coral shadow-[0_0_12px_#F47C6D]" aria-hidden />
+              )}
+              {!cameraOn && (
+                <div className="relative px-4 text-center text-white/80">
+                  <ScanLine className="mx-auto size-10" aria-hidden />
+                  <p className="mt-2 text-sm font-semibold" aria-live="polite">
+                    {scan === 'scanning' ? 'Memeriksa kode BAST...' : 'Arahkan QR ke kamera atau gunakan scanner USB'}
+                  </p>
+                </div>
+              )}
             </div>
+            {cameraError && (
+              <p className="mt-2.5 rounded-xl border border-danger/30 bg-danger-soft px-3 py-2 text-xs font-medium text-danger">
+                {cameraError}
+              </p>
+            )}
             <div className="mt-4 flex gap-2">
-              <Button variant="primary" icon={Camera} onClick={run} loading={scan === 'scanning'} className="flex-1">
-                Pindai dengan Kamera
-              </Button>
-              <Button variant="outline" icon={ScanLine} onClick={run}>
+              {cameraOn ? (
+                <Button variant="danger" icon={X} onClick={stopCamera} className="flex-1">
+                  Hentikan Kamera
+                </Button>
+              ) : (
+                <Button variant="primary" icon={Camera} onClick={startCamera} loading={scan === 'scanning'} className="flex-1">
+                  Pindai dengan Kamera
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                icon={ScanLine}
+                onClick={() => {
+                  usbInputRef.current?.focus()
+                  toast('Kolom kode siap menerima input dari scanner USB.')
+                }}
+              >
                 Scanner USB
               </Button>
             </div>
@@ -1801,8 +2032,18 @@ export function HandoverPage() {
               <Field label="Masukkan Kode Manual" helper="Kode BAST atau string QR unik (contoh: QR-BAST-089-7QX2 atau KCI-2026-089)">
                 {(a) => (
                   <div className="flex gap-2">
-                    <input {...a} value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="KCI-___-____" className={inputCls() + ' h-11 font-mono tracking-wider'} />
-                    <Button variant="tint" icon={Keyboard} disabled={code.length < 4} onClick={run}>
+                    <input
+                      {...a}
+                      ref={usbInputRef}
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.toUpperCase())}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && code.trim().length >= 4) run()
+                      }}
+                      placeholder="KCI-___-____ atau QR-BAST-..."
+                      className={inputCls() + ' h-11 font-mono tracking-wider'}
+                    />
+                    <Button variant="tint" icon={Keyboard} disabled={code.trim().length < 4} onClick={run}>
                       Cek
                     </Button>
                   </div>

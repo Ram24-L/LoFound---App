@@ -520,10 +520,6 @@ class ReportController
             ], 422);
         }
 
-        if ($request->filled('nik')) {
-            $request->user()->update(['nik' => $request->input('nik')]);
-        }
-
         $createdKlaim = null;
         $claimedCount = 0;
         $unavailableFound = false;
@@ -741,6 +737,22 @@ class ReportController
             $bastData['courier_company'] = $company ?: $existingBast?->courier_company;
             $bastData['courier_type'] = $type ?: $existingBast?->courier_type;
             $bastData['ongkir'] = $ongkir;
+
+            // Auto-save shipping address to user profile if they don't have one yet
+            $user = $request->user();
+            $existingAddr = is_array($user->address) ? ($user->address['addr'] ?? '') : '';
+            if (trim((string) $existingAddr) === '' && $request->filled('address') && $request->filled('city')) {
+                $user->update([
+                    'address' => [
+                        'label' => 'Rumah',
+                        'name'  => $bastData['recipient_name'],
+                        'wa'    => (string) ($bastData['recipient_phone'] ?? ''),
+                        'addr'  => trim((string) $request->input('address')),
+                        'city'  => trim((string) $request->input('city')),
+                        'zip'   => strlen($zip) === 5 ? $zip : trim((string) $request->input('zip', '')),
+                    ],
+                ]);
+            }
 
             if ($pg->isConfigured()) {
                 $midtransMode = $pg->isProduction() ? 'production' : 'sandbox';
@@ -1059,6 +1071,122 @@ class ReportController
             'awb'             => $freshBast->nomor_resi,
             'history'         => $freshBast->tracking_history ?? [],
             'report'          => $laporan->fresh()->toReportArray(),
+        ]);
+    }
+
+    /**
+     * POST /api/reports/{kode}/bast/confirm-received — passenger confirms receipt of delivered expedition parcel.
+     */
+    public function confirmReceived(Request $request, string $kode): JsonResponse
+    {
+        $laporan = LaporanBarangHilang::where('kode', $kode)
+            ->where('user_id', $request->user()->id)
+            ->firstOrFail();
+
+        $klaim = $laporan->klaim()
+            ->where('status_verifikasi', 'disetujui')
+            ->latest()
+            ->first() ?? $laporan->klaim()->latest()->firstOrFail();
+
+        $bast = BastPengambilan::where('klaim_id', $klaim->id)->latest()->firstOrFail();
+
+        if ($bast->metode_ambil !== 'ekspedisi') {
+            return response()->json(['message' => 'Pesanan ini bukan pengiriman ekspedisi.'], 422);
+        }
+
+        if ($bast->status_bayar === 'selesai' && $laporan->status === 'selesai') {
+            return response()->json(['report' => $laporan->fresh()->toReportArray()]);
+        }
+
+        if ($bast->status_bayar !== 'tiba' && $bast->shipping_status !== 'delivered') {
+            return response()->json([
+                'message' => 'Paket belum berstatus tiba di tujuan sehingga belum dapat dikonfirmasi.',
+            ], 422);
+        }
+
+        $bast->status_bayar = 'selesai';
+        $bast->waktu_serah_terima = $bast->waktu_serah_terima ?? now();
+        $bast->save();
+
+        $laporan->update(['status' => 'selesai']);
+        if ($klaim->barangTemuan) {
+            $klaim->barangTemuan->update(['status_simpan' => 'Selesai']);
+        }
+
+        $awb = $bast->nomor_resi ?: '-';
+        RiwayatLaporan::create([
+            'laporan_id' => $laporan->id,
+            'waktu'      => now()->format('H:i'),
+            'keterangan' => "Penumpang mengonfirmasi paket ({$awb}) telah diterima. Pengiriman selesai.",
+        ]);
+
+        \App\Models\AuditLog::record($request->user()->id, $request->user()->name, 'Konfirmasi terima paket', "{$laporan->kode} • {$bast->kode}");
+
+        return response()->json([
+            'report' => $laporan->fresh()->toReportArray(),
+        ]);
+    }
+
+    /**
+     * POST /api/reports/{kode}/bast/report-issue — passenger reports parcel not yet received despite delivered status.
+     */
+    public function reportDeliveryIssue(Request $request, string $kode): JsonResponse
+    {
+        $request->validate([
+            'note' => 'nullable|string|max:500',
+        ]);
+
+        $laporan = LaporanBarangHilang::where('kode', $kode)
+            ->where('user_id', $request->user()->id)
+            ->firstOrFail();
+
+        $klaim = $laporan->klaim()
+            ->where('status_verifikasi', 'disetujui')
+            ->latest()
+            ->first() ?? $laporan->klaim()->latest()->firstOrFail();
+
+        $bast = BastPengambilan::where('klaim_id', $klaim->id)->latest()->firstOrFail();
+
+        if ($bast->metode_ambil !== 'ekspedisi') {
+            return response()->json(['message' => 'Pesanan ini bukan pengiriman ekspedisi.'], 422);
+        }
+
+        if ($bast->status_bayar === 'selesai' || $laporan->status === 'selesai') {
+            return response()->json(['message' => 'Pengiriman ini sudah selesai.'], 422);
+        }
+
+        if ($bast->status_bayar !== 'tiba' && $bast->shipping_status !== 'delivered') {
+            return response()->json([
+                'message' => 'Laporan belum diterima hanya dapat diajukan saat status paket sudah Tiba di Tujuan.',
+            ], 422);
+        }
+
+        $note = trim((string) $request->input('note', '')) ?: 'Penumpang melaporkan paket belum diterima di alamat tujuan.';
+
+        $bast->status_bayar = 'gagal_kirim';
+        $bast->shipping_status = 'delivery_dispute';
+        $history = is_array($bast->tracking_history) ? $bast->tracking_history : [];
+        $history[] = [
+            'status'     => 'delivery_dispute',
+            'note'       => "Penumpang melaporkan paket belum diterima: {$note}",
+            'updated_at' => now()->toIso8601String(),
+        ];
+        $bast->tracking_history = $history;
+        $bast->save();
+
+        $laporan->update(['status' => 'dikirim']);
+
+        $awb = $bast->nomor_resi ?: '-';
+        RiwayatLaporan::create([
+            'laporan_id' => $laporan->id,
+            'waktu'      => now()->format('H:i'),
+            'keterangan' => "Penumpang melaporkan paket ({$awb}) belum diterima: {$note}",
+        ]);
+
+        \App\Models\AuditLog::record($request->user()->id, $request->user()->name, 'Laporkan paket belum diterima', "{$laporan->kode} • {$bast->kode}");
+
+        return response()->json([
+            'report' => $laporan->fresh()->toReportArray(),
         ]);
     }
 

@@ -122,7 +122,7 @@ class DatabaseSeeder extends Seeder
 
         $stasiunMap = [];
         foreach ($stations as $s) {
-            $st = Stasiun::create($s);
+            $st = Stasiun::updateOrCreate(['kode' => $s['kode']], $s);
             $stasiunMap[$st->nama] = $st->id;
         }
 

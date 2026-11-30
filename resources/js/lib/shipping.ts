@@ -1,4 +1,4 @@
-export const FAILED_SHIP_STATUSES = ['courier_not_found', 'cancelled', 'rejected', 'disposed'] as const
+export const FAILED_SHIP_STATUSES = ['courier_not_found', 'cancelled', 'rejected', 'disposed', 'delivery_dispute'] as const
 export const RETURN_SHIP_STATUSES = ['return_in_transit', 'returned'] as const
 export const HOLD_SHIP_STATUSES = ['on_hold'] as const
 
@@ -131,6 +131,11 @@ export function formatTrackingEvent(entry: { status?: string; note?: string; upd
       desc: 'Paket tidak dapat diteruskan oleh ekspedisi. Hubungi Posko CS untuk informasi lanjut.',
       tone: 'danger',
     },
+    delivery_dispute: {
+      title: 'Laporan Paket Belum Diterima',
+      desc: 'Penumpang melaporkan paket belum diterima. Petugas logistik sedang menindaklanjuti dengan kurir.',
+      tone: 'danger',
+    },
     return_in_transit: {
       title: 'Paket Sedang Dikembalikan ke Posko',
       desc: 'Pengiriman gagal diterima dan sedang dalam perjalanan kembali ke Posko CS.',
@@ -157,7 +162,7 @@ export function formatTrackingEvent(entry: { status?: string; note?: string; upd
   const isRawCode =
     !noteRaw ||
     normalizeShipStatus(noteRaw) === norm ||
-    /^(confirmed|scheduled|allocated|picking_up|picked|in_transit|dropping_off|on_hold|delivered|courier_not_found|cancelled|rejected|disposed|return_in_transit|returned|price_updated)$/i.test(
+    /^(confirmed|scheduled|allocated|picking_up|picked|in_transit|dropping_off|on_hold|delivered|courier_not_found|cancelled|rejected|disposed|delivery_dispute|return_in_transit|returned|price_updated)$/i.test(
       noteRaw
     )
 
@@ -174,6 +179,7 @@ export type ShippingSummary = {
   isShipReturn: boolean
   isShipHold: boolean
   isIssue: boolean
+  isArrivedPendingConfirm: boolean
   isDelivered: boolean
   isTransit: boolean
   topTitle: string
@@ -197,14 +203,17 @@ export function getShippingSummary(params: {
   const isShipReturn = (RETURN_SHIP_STATUSES as readonly string[]).includes(shipNorm)
   const isShipHold = (HOLD_SHIP_STATUSES as readonly string[]).includes(shipNorm)
   const isIssue = isShipFailed || isShipReturn
-  const isDelivered = !isIssue && (reportStatus === 'selesai' || staffStatus === 'Selesai' || shipNorm === 'delivered')
+  const isDelivered = !isIssue && (reportStatus === 'selesai' || staffStatus === 'Selesai')
+  const isArrivedPendingConfirm = !isIssue && !isDelivered && (shipNorm === 'delivered' || staffStatus === 'Tiba di Tujuan')
   const isTransit =
     !isDelivered &&
+    !isArrivedPendingConfirm &&
     !isIssue &&
     !isShipHold &&
     (['picked', 'dropping_off', 'in_transit'].includes(shipNorm) || (shipNorm === '' && Boolean(awb)))
 
-  const heroTransit = !isDelivered && !isIssue && !isShipHold && ['picking_up', 'picked', 'in_transit', 'dropping_off'].includes(shipNorm)
+  const heroTransit =
+    !isDelivered && !isArrivedPendingConfirm && !isIssue && !isShipHold && ['picking_up', 'picked', 'in_transit', 'dropping_off'].includes(shipNorm)
 
   const topTitle = isShipFailed
     ? 'Kendala Pengiriman'
@@ -214,9 +223,11 @@ export function getShippingSummary(params: {
         ? 'Pengiriman Tertunda'
         : isDelivered
           ? 'Pengiriman Telah Selesai'
-          : heroTransit
-            ? 'Lacak Pengiriman'
-            : 'Status Pengiriman'
+          : isArrivedPendingConfirm
+            ? 'Paket Telah Tiba'
+            : heroTransit
+              ? 'Lacak Pengiriman'
+              : 'Status Pengiriman'
 
   const heroTitle =
     shipNorm === 'courier_not_found'
@@ -227,7 +238,9 @@ export function getShippingSummary(params: {
           ? 'Paket Ditolak Saat Pengiriman'
           : shipNorm === 'disposed'
             ? 'Pengiriman Gagal Diteruskan'
-            : shipNorm === 'returned'
+            : shipNorm === 'delivery_dispute'
+              ? 'Laporan Paket Belum Diterima'
+              : shipNorm === 'returned'
               ? 'Paket Kembali ke Posko CS'
               : shipNorm === 'return_in_transit'
                 ? 'Paket Sedang Dikembalikan'
@@ -235,7 +248,9 @@ export function getShippingSummary(params: {
                   ? 'Pengiriman Tertunda Sementara'
                   : isDelivered
                     ? 'Paket Telah Diterima'
-                    : shipNorm === 'dropping_off'
+                    : isArrivedPendingConfirm
+                      ? 'Paket Telah Tiba di Tujuan'
+                      : shipNorm === 'dropping_off'
                       ? 'Kurir Menuju Alamat Anda'
                       : shipNorm === 'in_transit'
                         ? 'Paket Dalam Perjalanan'
@@ -255,7 +270,9 @@ export function getShippingSummary(params: {
         ? 'ON HOLD • Pengiriman Tertunda Sementara'
         : isDelivered
           ? 'TERKIRIM • Pengiriman Telah Selesai'
-          : shipNorm === 'dropping_off'
+          : isArrivedPendingConfirm
+            ? 'TIBA DI TUJUAN • Menunggu Konfirmasi Penumpang'
+            : shipNorm === 'dropping_off'
             ? 'DIANTAR KURIR • Siapkan Penerima'
             : heroTransit
               ? 'DALAM PENGIRIMAN • Pantau Berkala'
@@ -269,6 +286,9 @@ export function getShippingSummary(params: {
   if (isDelivered) {
     shortBadge = 'Pengiriman Telah Selesai'
     shortTone = 'success'
+  } else if (isArrivedPendingConfirm) {
+    shortBadge = 'Tiba • Menunggu Konfirmasi'
+    shortTone = 'info'
   } else if (shipNorm === 'courier_not_found') {
     shortBadge = 'Kurir Tidak Ditemukan'
     shortTone = 'danger'
@@ -280,6 +300,9 @@ export function getShippingSummary(params: {
     shortTone = 'danger'
   } else if (shipNorm === 'disposed') {
     shortBadge = 'Gagal Terkirim'
+    shortTone = 'danger'
+  } else if (shipNorm === 'delivery_dispute') {
+    shortBadge = 'Belum Diterima (Dilaporkan)'
     shortTone = 'danger'
   } else if (isShipReturn) {
     shortBadge = 'Retur ke Posko'
@@ -315,23 +338,31 @@ export function getShippingSummary(params: {
 
   const milestoneDoneCount = isDelivered
     ? 4
-    : isShipFailed || isShipReturn || isShipHold
-      ? 0
-      : ['in_transit', 'dropping_off'].includes(shipNorm)
-        ? 2
-        : shipNorm === 'picked' || isTransit
-          ? 1
-          : 0
+    : isArrivedPendingConfirm
+      ? 3
+      : shipNorm === 'delivery_dispute'
+        ? 3
+        : isShipFailed || isShipReturn || isShipHold
+          ? 0
+          : ['in_transit', 'dropping_off', 'picked'].includes(shipNorm)
+            ? 2
+            : Boolean(awb) || ['confirmed', 'allocated', 'scheduled', 'picking_up'].includes(shipNorm) || staffStatus === 'Dikemas'
+              ? 1
+              : 0
 
   const milestoneActiveIdx = isDelivered
     ? -1
-    : isShipFailed || isShipReturn || isShipHold
-      ? 0
-      : ['in_transit', 'dropping_off'].includes(shipNorm)
-        ? 2
-        : shipNorm === 'picked'
-          ? 1
-          : 0
+    : isArrivedPendingConfirm
+      ? 3
+      : shipNorm === 'delivery_dispute'
+        ? 3
+        : isShipFailed || isShipReturn || isShipHold
+          ? 0
+          : ['in_transit', 'dropping_off', 'picked'].includes(shipNorm)
+            ? 2
+            : Boolean(awb) || ['confirmed', 'allocated', 'scheduled', 'picking_up'].includes(shipNorm) || staffStatus === 'Dikemas'
+              ? 1
+              : 0
 
   return {
     shipNorm,
@@ -339,6 +370,7 @@ export function getShippingSummary(params: {
     isShipReturn,
     isShipHold,
     isIssue,
+    isArrivedPendingConfirm,
     isDelivered,
     isTransit,
     topTitle,

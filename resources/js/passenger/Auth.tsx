@@ -51,7 +51,7 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
     setResendSec(45)
   }
 
-  const validContact = (v: string) => /^\S+@\S+\.\S+$/.test(v) || /^08\d{8,11}$/.test(v.replace(/\D/g, ''))
+  const validContact = (v: string) => /^\S+@\S+\.\S+$/.test(v.trim())
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -59,7 +59,7 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
     const er: Record<string, string> = {}
     if (reg && !f.name.trim()) er.name = 'Kolom ini wajib diisi.'
     if (!f.contact.trim()) er.contact = 'Kolom ini wajib diisi.'
-    else if (!validContact(f.contact)) er.contact = 'Masukkan email atau nomor WhatsApp yang valid (contoh: 0812xxxx).'
+    else if (!validContact(f.contact)) er.contact = 'Masukkan alamat email yang valid (contoh: nama@email.com).'
     if (!f.pw) er.pw = 'Kolom ini wajib diisi.'
     else if (reg && st < 2) er.pw = 'Minimal 8 karakter, kombinasi huruf dan angka.'
     if (reg && f.pw2 !== f.pw) er.pw2 = 'Konfirmasi kata sandi belum sama.'
@@ -148,7 +148,7 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
                 </div>
                 {devOtp && (
                   <p className="rounded-xl bg-white/80 px-3 py-1.5 text-xs font-bold text-primary">
-                    Mode Dev (SMTP/WA belum diisi): Kode OTP Anda {devOtp}
+                    Mode Dev (SMTP belum diisi): Kode OTP Anda {devOtp}
                   </p>
                 )}
               </div>
@@ -200,8 +200,8 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
                   {(a) => <input {...a} autoComplete="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nama lengkap sesuai KTP" className={inputCls(!!errors.name) + ' h-12'} />}
                 </Field>
               )}
-              <Field label="Email / Nomor WhatsApp" error={errors.contact}>
-                {(a) => <input {...a} autoComplete="username" value={f.contact} onChange={(e) => setF({ ...f, contact: e.target.value })} placeholder="nama@email.com atau 0812xxxx" className={inputCls(!!errors.contact) + ' h-12'} />}
+              <Field label="Email" error={errors.contact}>
+                {(a) => <input {...a} type="email" autoComplete="username" value={f.contact} onChange={(e) => setF({ ...f, contact: e.target.value })} placeholder="nama@email.com" className={inputCls(!!errors.contact) + ' h-12'} />}
               </Field>
               <Field label="Kata Sandi" error={errors.pw} helper={reg ? 'Minimal 8 karakter, kombinasi huruf dan angka.' : undefined}>
                 {(a) => (
@@ -251,7 +251,7 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
       <Sheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} title="Kebijakan Privasi & Pelindungan Data (UU PDP)">
         <div className="flex flex-col gap-3 text-xs leading-5 text-muted">
           <p className="text-ink font-semibold">LoFound KAI Commuter mematuhi UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP).</p>
-          <p>• Data kontak (Email/WhatsApp) hanya dipakai untuk autentikasi OTP dan pemberitahuan status laporan kehilangan Anda.</p>
+          <p>• Data kontak (Email) hanya dipakai untuk autentikasi OTP dan pemberitahuan status laporan kehilangan Anda.</p>
           <p>• NIK dan foto KTP saat verifikasi klaim dienkripsi aksesnya, hanya dapat dilihat Petugas CS verifikator yang berwenang, dan tidak dibagikan ke pihak lain.</p>
           <p>• Anda berhak menghapus akun dan data pribadi secara permanen melalui menu Profil kapan saja.</p>
           <Button variant="primary" full onClick={() => setPrivacyOpen(false)}>
@@ -270,9 +270,9 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
       >
         {reset === 'form' ? (
           <div className="flex flex-col gap-4">
-            <p className="text-sm text-muted">Masukkan email atau nomor WhatsApp akun Anda. Kami akan mengirimkan kode OTP verifikasi untuk mengatur ulang kata sandi.</p>
-            <Field label="Email / Nomor WhatsApp" error={resetErr}>
-              {(a) => <input {...a} value={resetContact} onChange={(e) => setResetContact(e.target.value)} placeholder="nama@mail.com atau 0812xxxx" className={inputCls(!!resetErr) + ' h-12'} />}
+            <p className="text-sm text-muted">Masukkan alamat email akun Anda. Kami akan mengirimkan kode OTP verifikasi untuk mengatur ulang kata sandi.</p>
+            <Field label="Email" error={resetErr}>
+              {(a) => <input {...a} type="email" value={resetContact} onChange={(e) => setResetContact(e.target.value)} placeholder="nama@email.com" className={inputCls(!!resetErr) + ' h-12'} />}
             </Field>
             <Button
               variant="cta"

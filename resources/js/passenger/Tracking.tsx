@@ -344,20 +344,25 @@ export function TrackingScreen({ id }: { id: string }) {
     if (step === 4) {
       if (s === 'dikirim') {
         const st = (r.shippingStatus || '').toLowerCase()
-        const isIssue = ['courier_not_found', 'cancelled', 'rejected', 'disposed', 'return_in_transit', 'returned'].includes(st)
+        const isIssue = ['courier_not_found', 'cancelled', 'rejected', 'disposed', 'delivery_dispute', 'return_in_transit', 'returned'].includes(st)
         const isHold = st === 'on_hold'
+        const isArrived = st === 'delivered'
         const msg =
-          st === 'courier_not_found'
-            ? 'Kendala kurir: Tidak ada kurir tersedia saat penjemputan. Petugas logistik akan menjadwalkan ulang.'
-            : st === 'cancelled' || st === 'rejected' || st === 'disposed'
-              ? `Pengiriman terkendala (${st}). Hubungi atau tunggu penjadwalan ulang dari petugas logistik.`
-              : st === 'return_in_transit' || st === 'returned'
-                ? 'Paket dikembalikan ke Posko CS karena pengantaran gagal.'
-                : isHold
-                  ? 'Pengiriman tertunda sementara oleh pihak kurir.'
-                  : r.awb
-                    ? `Barang sedang dalam pengiriman via ekspedisi (Nomor Resi: ${r.awb}).`
-                    : 'Metode pengiriman ekspedisi telah diproses & lunas. Paket sedang disiapkan oleh Petugas Logistik KAI.'
+          isArrived
+            ? `Paket ekspedisi (Nomor Resi: ${r.awb || '-'}) telah tiba di alamat tujuan! Silakan konfirmasi jika barang sudah Anda terima.`
+            : st === 'delivery_dispute'
+              ? 'Laporan Anda bahwa paket belum diterima sudah dikirim ke Petugas Logistik. Tim kami sedang menindaklanjuti dengan pihak kurir.'
+              : st === 'courier_not_found'
+                ? 'Kendala kurir: Tidak ada kurir tersedia saat penjemputan. Petugas logistik akan menjadwalkan ulang.'
+                : st === 'cancelled' || st === 'rejected' || st === 'disposed'
+                  ? `Pengiriman terkendala (${st}). Hubungi atau tunggu penjadwalan ulang dari petugas logistik.`
+                  : st === 'return_in_transit' || st === 'returned'
+                    ? 'Paket dikembalikan ke Posko CS karena pengantaran gagal.'
+                    : isHold
+                      ? 'Pengiriman tertunda sementara oleh pihak kurir.'
+                      : r.awb
+                        ? `Barang sedang dalam pengiriman via ekspedisi (Nomor Resi: ${r.awb}).`
+                        : 'Metode pengiriman ekspedisi telah diproses & lunas. Paket sedang disiapkan oleh Petugas Logistik KAI.'
         return (
           <div className="mt-3 flex flex-col gap-3">
             <div
@@ -373,7 +378,25 @@ export function TrackingScreen({ id }: { id: string }) {
               )}
               <span className="min-w-0 flex-1 break-words">{msg}</span>
             </div>
-            <Button variant="cta" full icon={Ticket} onClick={() => go('shipping', { id })}>
+            {isArrived && (
+              <Button
+                variant="success"
+                full
+                icon={Check}
+                onClick={async () => {
+                  try {
+                    const res = await reportApi.confirmReceived(id)
+                    updateReport(id, res.report)
+                    toast('Terima kasih! Paket dikonfirmasi diterima dan laporan selesai.')
+                  } catch (err: any) {
+                    toast(err.message || 'Gagal mengonfirmasi penerimaan paket.', { tone: 'danger' })
+                  }
+                }}
+              >
+                Konfirmasi Paket Diterima
+              </Button>
+            )}
+            <Button variant={isArrived ? 'outline' : 'cta'} full icon={Ticket} onClick={() => go('shipping', { id })}>
               Lihat Status Paket & Resi
             </Button>
             <button onClick={refresh} className="min-h-10 rounded-xl border border-dashed border-[#b9c7d0] text-[11px] font-semibold text-muted hover:bg-tint">
@@ -609,7 +632,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
   })
   const [ktp, setKtp] = useState<'none' | 'ok' | 'failed' | 'blur' | 'uploading'>('none')
   const [ktpMeta, setKtpMeta] = useState<{ name: string; size: string; url: string } | null>(null)
-  const [nik, setNik] = useState(user?.nik || '')
+  const [nik, setNik] = useState('')
   const [answers, setAnswers] = useState<Record<string, string>>({})
   const [openC, setOpenC] = useState<string | undefined>(candidates[0])
   const [extras, setExtras] = useState<Array<{ name: string; size: string; url: string }>>([])
@@ -620,7 +643,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [removeKtp, setRemoveKtp] = useState(false)
-  const needNik = !user?.nik
+  const needNik = true
 
   const nikErr = needNik && nik.length !== 16 ? 'NIK terdiri dari 16 digit angka.' : ''
   const ansErr = (cid: string) => ((answers[cid] ?? '').trim().length < 10 ? 'Jelaskan lebih rinci agar CS dapat memverifikasi (min. 10 karakter).' : '')
@@ -714,7 +737,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
         <h1 className="text-[22px] font-bold text-ink" role="status">
           Klaim Terkirim
         </h1>
-        <p className="text-sm leading-5 text-muted">CS akan meninjau dalam ± 2 jam kerja. Anda akan dikabari lewat WhatsApp/Email.</p>
+        <p className="text-sm leading-5 text-muted">CS akan meninjau dalam ± 2 jam kerja. Anda akan dikabari lewat Email.</p>
         <p className="flex items-center gap-1.5 rounded-xl bg-tint px-3 py-2 text-xs text-primary-dark">
           <ShieldCheck className="size-4 shrink-0" aria-hidden /> Foto KTP hanya dilihat petugas CS dan dihapus otomatis setelah proses selesai.
         </p>
@@ -828,7 +851,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
           </div>
 
           {needNik && (
-            <Field label="NIK (16 digit)" required error={touched.nik ? nikErr : undefined} counter={`${nik.length}/16`} helper="NIK hanya diminta sekali dan disimpan terenkripsi.">
+            <Field label="NIK (16 digit)" required error={touched.nik ? nikErr : undefined} counter={`${nik.length}/16`} helper="Hanya dipakai untuk verifikasi klaim ini dan tidak disimpan di profil akun.">
               {(a) => <input {...a} inputMode="numeric" maxLength={16} value={nik} onBlur={() => setTouched((t) => ({ ...t, nik: true, ktp: true }))} onChange={(e) => setNik(e.target.value.replace(/\D/g, ''))} placeholder="3201xxxxxxxxxxxx" className={inputCls(!!(touched.nik && nikErr)) + ' h-12 tracking-wider'} />}
             </Field>
           )}

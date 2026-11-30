@@ -73,6 +73,8 @@ Route::middleware('auth')->group(function () {
     Route::post('/reports/{kode}/bast/sync-payment', [ReportController::class, 'syncPayment']);
     Route::post('/reports/{kode}/bast/cancel-payment', [ReportController::class, 'cancelPayment']);
     Route::post('/reports/{kode}/bast/sync-shipping', [ReportController::class, 'syncShipping']);
+    Route::post('/reports/{kode}/bast/confirm-received', [ReportController::class, 'confirmReceived']);
+    Route::post('/reports/{kode}/bast/report-issue', [ReportController::class, 'reportDeliveryIssue']);
     Route::post('/shipping/rates', [ReportController::class, 'shippingRates']);
 });
 

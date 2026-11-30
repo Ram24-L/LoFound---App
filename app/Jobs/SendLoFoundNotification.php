@@ -6,7 +6,6 @@ use App\Mail\LoFoundOtpMail;
 use App\Mail\LoFoundReportMail;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -57,27 +56,6 @@ class SendLoFoundNotification implements ShouldQueue
                 ]);
                 if ($this->type !== 'otp' && config('queue.default') !== 'sync') {
                     throw $e;
-                }
-            }
-        }
-
-        if ($this->phone) {
-            $token = config('services.whatsapp.token');
-            $url = config('services.whatsapp.url');
-
-            if ($token && $url) {
-                try {
-                    Http::timeout(8)
-                        ->withHeaders(['Authorization' => $token])
-                        ->post($url, [
-                            'target'  => $this->phone,
-                            'message' => "*{$this->title}*\n{$this->body}\n\n_LoFound - KAI Commuter_",
-                        ]);
-                } catch (\Throwable $e) {
-                    Log::warning('LoFound WhatsApp gateway failed', [
-                        'phone' => $this->phone,
-                        'error' => $e->getMessage(),
-                    ]);
                 }
             }
         }

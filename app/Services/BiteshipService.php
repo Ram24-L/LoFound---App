@@ -436,24 +436,24 @@ class BiteshipService
         }
 
         if ($normStatus === 'delivered') {
-            $updateBast['status_bayar'] = 'selesai';
-            $updateBast['waktu_serah_terima'] = $bast->waktu_serah_terima ?? now();
+            if ($bast->status_bayar !== 'selesai') {
+                $updateBast['status_bayar'] = 'tiba';
+            }
             $bast->update($updateBast);
 
-            if ($laporan && $laporan->status !== 'selesai') {
-                $laporan->update(['status' => 'selesai']);
-                if ($bast->klaim?->barangTemuan) {
-                    $bast->klaim->barangTemuan->update(['status_simpan' => 'Selesai']);
+            if ($laporan && $laporan->status !== 'selesai' && $bast->status_bayar !== 'selesai') {
+                if ($laporan->status !== 'dikirim') {
+                    $laporan->update(['status' => 'dikirim']);
                 }
                 RiwayatLaporan::create([
                     'laporan_id' => $laporan->id,
                     'waktu'      => now()->format('H:i'),
-                    'keterangan' => "Paket ekspedisi ({$awb}) tiba di tujuan dan diterima penumpang. Selesai.",
+                    'keterangan' => "Paket ekspedisi ({$awb}) tiba di alamat tujuan. Menunggu konfirmasi penerimaan dari penumpang.",
                 ]);
                 NotificationService::notifyReport(
                     $laporan,
-                    'Paket Telah Tiba',
-                    "Paket dengan nomor resi {$awb} telah tiba di alamat tujuan. Terima kasih telah menggunakan LoFound.",
+                    'Paket Telah Tiba — Konfirmasi Penerimaan',
+                    "Paket dengan nomor resi {$awb} telah tiba di alamat tujuan. Silakan buka halaman Pelacakan untuk mengonfirmasi bahwa barang telah Anda terima.",
                     ['details' => ['Kode BAST' => $bast->kode, 'Nomor Resi' => $awb ?: '-']]
                 );
                 AuditLog::record(null, $source, 'Paket tiba di tujuan', "{$bast->kode} • {$awb}");

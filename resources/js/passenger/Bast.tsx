@@ -318,7 +318,15 @@ function formatPaymentMethod(paymentType: string | null | undefined): string {
   return map[paymentType.toLowerCase()] || paymentType.replace(/_/g, ' ').toUpperCase()
 }
 
-type ShippingFormData = { name: string; wa: string; addr: string; city: string; zip: string }
+type ShippingFormData = {
+  name: string
+  wa: string
+  addr: string
+  kelurahan: string
+  kecamatan: string
+  city: string
+  zip: string
+}
 type ShippingDraft = { f?: Partial<ShippingFormData>; courier?: string; insure?: boolean }
 
 function loadShippingDraft(id: string): ShippingDraft | null {
@@ -332,17 +340,19 @@ function loadShippingDraft(id: string): ShippingDraft | null {
 }
 
 export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?: boolean }) {
-  const { reports, updateReport, back, user } = useApp()
+  const { reports, updateReport, back, user, login } = useApp()
   const toast = useToast()
   const r = reports.find((x) => x.id === id)
   const initialDraft = loadShippingDraft(id)
 
   const [f, setF] = useState<ShippingFormData>(() => ({
-    name: initialDraft?.f?.name ?? '',
-    wa: initialDraft?.f?.wa ?? '',
-    addr: initialDraft?.f?.addr ?? '',
-    city: initialDraft?.f?.city ?? '',
-    zip: initialDraft?.f?.zip ?? '',
+    name: initialDraft?.f?.name ?? user?.address?.name ?? user?.full ?? '',
+    wa: initialDraft?.f?.wa ?? user?.address?.wa ?? '',
+    addr: initialDraft?.f?.addr ?? user?.address?.addr ?? '',
+    kelurahan: initialDraft?.f?.kelurahan ?? user?.address?.kelurahan ?? '',
+    kecamatan: initialDraft?.f?.kecamatan ?? user?.address?.kecamatan ?? '',
+    city: initialDraft?.f?.city ?? user?.address?.city ?? '',
+    zip: initialDraft?.f?.zip ?? user?.address?.zip ?? '',
   }))
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [couriers, setCouriers] = useState<ShippingRateOption[]>(DEFAULT_COURIERS)
@@ -388,10 +398,15 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
     isShipFailed,
     isShipReturn,
     isShipHold,
+    isArrivedPendingConfirm,
     isDelivered,
     milestoneDoneCount,
     milestoneActiveIdx,
   } = shipSummary
+  const [confirmingReceipt, setConfirmingReceipt] = useState(false)
+  const [reportingIssue, setReportingIssue] = useState(false)
+  const [issueOpen, setIssueOpen] = useState(false)
+  const [issueNote, setIssueNote] = useState('')
 
   useEffect(() => {
     if (phase === 'paid') return
@@ -562,9 +577,11 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
   const validate = () => {
     const er: Record<string, string> = {}
     if (!f.name.trim()) er.name = 'Kolom ini wajib diisi.'
-    if (!/^08\d{8,11}$/.test(f.wa.replace(/\D/g, ''))) er.wa = 'Masukkan nomor WhatsApp yang valid (contoh: 0812xxxx).'
+    if (!/^08\d{8,11}$/.test(f.wa.replace(/\D/g, ''))) er.wa = 'Masukkan nomor telepon yang valid (contoh: 0812xxxx).'
     if (!f.addr.trim()) er.addr = 'Alamat lengkap wajib diisi.'
-    if (!f.city.trim()) er.city = 'Kolom ini wajib diisi.'
+    if (!f.kelurahan.trim()) er.kelurahan = 'Kelurahan/Desa wajib diisi.'
+    if (!f.kecamatan.trim()) er.kecamatan = 'Kecamatan wajib diisi.'
+    if (!f.city.trim()) er.city = 'Kota/Kabupaten wajib diisi.'
     if (!/^\d{5}$/.test(f.zip)) er.zip = 'Kode pos harus 5 digit.'
     if (!courier) er.courier = 'Pilih salah satu jasa kurir.'
     if (mode === 'area' && courier === 'JNE Reguler') er.courier = 'Kurir ini belum melayani area tersebut. Pilih kurir lain.'
@@ -576,13 +593,18 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
     if (!validate()) return
     setPayErr('')
     setPhase('paying')
+    const fullAddress = [
+      f.addr.trim(),
+      f.kelurahan.trim() ? `Kel. ${f.kelurahan.trim()}` : '',
+      f.kecamatan.trim() ? `Kec. ${f.kecamatan.trim()}` : '',
+    ].filter(Boolean).join(', ')
     try {
       const res = await reportApi.bast(id, {
         method: 'ekspedisi',
         courier,
         courier_company: c.company,
         courier_type: c.type,
-        address: f.addr,
+        address: fullAddress,
         city: f.city,
         zip: f.zip,
         name: f.name,
@@ -590,6 +612,21 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
         insure,
       })
       updateReport(id, res.report)
+      if (user && !user.address?.addr && f.addr.trim() && f.city.trim()) {
+        login({
+          ...user,
+          address: {
+            label: 'Rumah',
+            name: f.name.trim(),
+            wa: f.wa.trim(),
+            addr: f.addr.trim(),
+            kelurahan: f.kelurahan.trim(),
+            kecamatan: f.kecamatan.trim(),
+            city: f.city.trim(),
+            zip: f.zip.trim(),
+          },
+        })
+      }
       if (res.order_id) setOrderId(res.order_id)
       if (res.payment_url) {
         setPaymentUrl(res.payment_url)
@@ -668,12 +705,92 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
             </p>
             {(isIssue || isShipHold) && (
               <p className="max-w-xs text-xs leading-5 text-ink/85">
-                {isShipFailed
-                  ? 'Tenang, ongkir Anda aman. Petugas logistik kami telah menerima kendala ini dan akan menjadwalkan ulang penjemputan kurir tanpa biaya tambahan.'
-                  : isShipReturn
-                    ? 'Paket dikembalikan ke Posko CS demi keamanan barang Anda. Petugas akan membantu penjadwalan ulang atau pengambilan di stasiun.'
-                    : 'Kurir sedang menjadwalkan ulang pengantaran paket Anda. Pantau pembaruan status secara berkala.'}
+                {shipNorm === 'delivery_dispute'
+                  ? 'Laporan Anda bahwa paket belum diterima telah diteruskan ke Petugas Logistik. Tim kami sedang menindaklanjuti dengan pihak kurir.'
+                  : isShipFailed
+                    ? 'Tenang, ongkir Anda aman. Petugas logistik kami telah menerima kendala ini dan akan menjadwalkan ulang penjemputan kurir tanpa biaya tambahan.'
+                    : isShipReturn
+                      ? 'Paket dikembalikan ke Posko CS demi keamanan barang Anda. Petugas akan membantu penjadwalan ulang atau pengambilan di stasiun.'
+                      : 'Kurir sedang menjadwalkan ulang pengantaran paket Anda. Pantau pembaruan status secara berkala.'}
               </p>
+            )}
+            {isArrivedPendingConfirm && (
+              <div className="mt-1 flex w-full flex-col gap-2">
+                <p className="text-xs leading-5 text-ink/85">
+                  Paket telah tiba di alamat tujuan. Konfirmasikan di bawah ini apabila barang sudah Anda terima dengan baik.
+                </p>
+                <Button
+                  variant="success"
+                  full
+                  icon={Check}
+                  loading={confirmingReceipt}
+                  onClick={async () => {
+                    if (confirmingReceipt) return
+                    setConfirmingReceipt(true)
+                    try {
+                      const res = await reportApi.confirmReceived(id)
+                      updateReport(id, res.report)
+                      toast('Terima kasih! Paket dikonfirmasi diterima dan pengiriman selesai.')
+                    } catch (err: any) {
+                      toast(err.message || 'Gagal mengonfirmasi penerimaan paket.', { tone: 'danger' })
+                    } finally {
+                      setConfirmingReceipt(false)
+                    }
+                  }}
+                >
+                  Konfirmasi Paket Diterima
+                </Button>
+                {!issueOpen ? (
+                  <Button
+                    variant="outline"
+                    full
+                    icon={AlertCircle}
+                    onClick={() => setIssueOpen(true)}
+                  >
+                    Paket Belum Diterima? Laporkan ke Admin
+                  </Button>
+                ) : (
+                  <div className="mt-1 rounded-2xl border border-[#f5c2bc] bg-white p-3 text-left">
+                    <p className="text-xs font-bold text-ink">Laporkan Paket Belum Diterima</p>
+                    <p className="mt-0.5 text-[11px] text-muted">Jelaskan singkat kondisi di alamat agar petugas logistik dapat menindaklanjuti ke kurir.</p>
+                    <textarea
+                      value={issueNote}
+                      onChange={(e) => setIssueNote(e.target.value)}
+                      rows={2}
+                      placeholder="Contoh: Status sudah tiba tapi paket belum sampai di rumah / tidak ada penerima..."
+                      className={inputCls() + ' mt-2 min-h-[68px] py-2 text-xs'}
+                    />
+                    <div className="mt-2 flex gap-2">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        className="flex-1"
+                        loading={reportingIssue}
+                        onClick={async () => {
+                          if (reportingIssue) return
+                          setReportingIssue(true)
+                          try {
+                            const res = await reportApi.reportDeliveryIssue(id, issueNote.trim())
+                            updateReport(id, res.report)
+                            setIssueOpen(false)
+                            setIssueNote('')
+                            toast('Laporan paket belum diterima telah dikirim ke Petugas Logistik.')
+                          } catch (err: any) {
+                            toast(err.message || 'Gagal mengirim laporan kendala.', { tone: 'danger' })
+                          } finally {
+                            setReportingIssue(false)
+                          }
+                        }}
+                      >
+                        Kirim Laporan
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => setIssueOpen(false)}>
+                        Batal
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
             <Button
               variant="outline"
@@ -776,7 +893,7 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
               {SHIPPING_MILESTONES.map((label, idx) => {
                 const isDone = idx < milestoneDoneCount
                 const isCurr = idx === milestoneActiveIdx
-                const isErrorNode = isIssue && idx === 0
+                const isErrorNode = isIssue && idx === (shipNorm === 'delivery_dispute' ? 3 : 0)
                 const isHoldNode = isShipHold && idx === 0
                 return (
                   <div key={label} className="relative z-10 flex flex-col items-center gap-1.5 text-center">
@@ -996,6 +1113,8 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
                         name: user.address?.name || user.full || '',
                         wa: user.address?.wa || '',
                         addr: user.address?.addr || '',
+                        kelurahan: user.address?.kelurahan || '',
+                        kecamatan: user.address?.kecamatan || '',
                         city: user.address?.city || '',
                         zip: user.address?.zip || '',
                       })
@@ -1005,12 +1124,16 @@ export function ShippingScreen({ id, autoSync = false }: { id: string; autoSync?
                   </Button>
                 )}
               </div>
-              {inp('name', 'Nama Penerima', 'Nama sesuai KTP', { autoComplete: 'name' })}
-              {inp('wa', 'Nomor WhatsApp', '0812xxxxxxxx', { inputMode: 'tel' })}
-              {inp('addr', 'Alamat Lengkap', 'Nama jalan, nomor rumah, RT/RW', { autoComplete: 'street-address' })}
+              {inp('name', 'Nama Penerima', '', { autoComplete: 'name' })}
+              {inp('wa', 'Nomor Telepon / HP', '', { inputMode: 'tel' })}
+              {inp('addr', 'Alamat Lengkap', '', { autoComplete: 'street-address' })}
+              <div className="grid grid-cols-2 gap-3">
+                {inp('kelurahan', 'Kelurahan / Desa', '')}
+                {inp('kecamatan', 'Kecamatan', '')}
+              </div>
               <div className="grid grid-cols-[1fr_110px] gap-3">
-                {inp('city', 'Kota/Kecamatan', 'Bogor Tengah')}
-                {inp('zip', 'Kode Pos', '16143', { inputMode: 'numeric', maxLength: 5 })}
+                {inp('city', 'Kota / Kabupaten', '')}
+                {inp('zip', 'Kode Pos', '', { inputMode: 'numeric', maxLength: 5 })}
               </div>
             </section>
             <section className="rounded-[20px] border border-line bg-white p-4">
