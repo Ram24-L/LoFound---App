@@ -91,4 +91,19 @@ class BarangTemuan extends Model
     {
         return $this->hasMany(KlaimVerifikasi::class, 'barang_temuan_id');
     }
+
+    public static function generateKode(): string
+    {
+        $maxNum = static::where('kode', 'like', 'FND-%')
+            ->pluck('kode')
+            ->map(fn (string $kode) => (int) preg_replace('/\D+/', '', $kode))
+            ->max() ?? 419;
+
+        $candidateNum = max(420, $maxNum + 1);
+        while (static::where('kode', 'FND-' . str_pad((string) $candidateNum, 4, '0', STR_PAD_LEFT))->exists()) {
+            $candidateNum++;
+        }
+
+        return 'FND-' . str_pad((string) $candidateNum, 4, '0', STR_PAD_LEFT);
+    }
 }

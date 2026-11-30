@@ -18,6 +18,8 @@ export function ReportsScreen() {
   const [sel, setSel] = useState<string[]>([])
   const [confirm, setConfirm] = useState(false)
   const [tip, setTip] = useState<string | null>(null)
+  const [showFilter, setShowFilter] = useState(false)
+  const [catFilter, setCatFilter] = useState('Semua')
   const press = useRef<number>(0)
   const longPressed = useRef(false)
 
@@ -26,7 +28,8 @@ export function ReportsScreen() {
     selesai: reports.filter((r) => r.status === 'selesai'),
     batal: reports.filter((r) => r.status === 'dibatalkan' || r.status === 'kedaluwarsa'),
   }
-  const list = groups[tab]
+  const availableCats = ['Semua', ...Array.from(new Set(groups[tab].flatMap((r) => r.items.map((it) => it.category))))]
+  const list = catFilter === 'Semua' ? groups[tab] : groups[tab].filter((r) => r.items.some((it) => it.category === catFilter))
   const selected = reports.filter((r) => sel.includes(r.id))
   const canMerge = selected.length === 2 && selected[0].from === selected[1].from && selected[0].to === selected[1].to && selected[0].date === selected[1].date
   const canCancel = selected.length > 0 && selected.every(CANCELLABLE)
@@ -61,7 +64,12 @@ export function ReportsScreen() {
             ) : (
               <>
                 <h1 className="flex-1 text-[22px] font-bold text-ink">Laporan Saya</h1>
-                <IconButton icon={Filter} label="Filter laporan" className="text-muted hover:bg-tint" />
+                <IconButton
+                  icon={Filter}
+                  label="Filter laporan"
+                  onClick={() => setShowFilter((v) => !v)}
+                  className={cx('hover:bg-tint', showFilter || catFilter !== 'Semua' ? 'bg-tint text-primary' : 'text-muted')}
+                />
                 <IconButton icon={CheckSquare} label="Pilih beberapa laporan" onClick={() => setSelect(true)} className="text-muted hover:bg-tint" />
               </>
             )}
@@ -74,11 +82,25 @@ export function ReportsScreen() {
                 ['batal', `Dibatalkan (${groups.batal.length})`],
               ] as const
             ).map(([k, l]) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cx('h-10 rounded-full text-[13px] font-bold', tab === k ? 'bg-primary text-white' : 'text-primary')}>
+              <button key={k} role="tab" aria-selected={tab === k} onClick={() => { setTab(k); setCatFilter('Semua') }} className={cx('h-10 rounded-full text-[13px] font-bold', tab === k ? 'bg-primary text-white' : 'text-primary')}>
                 {l}
               </button>
             ))}
           </div>
+          {showFilter && availableCats.length > 1 && (
+            <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1">
+              {availableCats.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCatFilter(c)}
+                  className={cx('shrink-0 rounded-full px-3 py-1.5 text-xs font-bold', catFilter === c ? 'bg-ink text-white' : 'bg-tint text-primary')}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          )}
         </header>
       }
       footer={
@@ -242,13 +264,29 @@ export function ReportsScreen() {
 
 /* ---------------- Detail ---------------- */
 export function DetailScreen({ id }: { id: string }) {
-  const { reports, go, updateReport } = useApp()
+  const { reports, go, back, updateReport } = useApp()
   const toast = useToast()
-  const r = reports.find((x) => x.id === id)!
+  const r = reports.find((x) => x.id === id)
   const [menu, setMenu] = useState(false)
   const [reveal, setReveal] = useState(false)
   const [cancel, setCancel] = useState(false)
   const [blocked, setBlocked] = useState(false)
+
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="Detail Laporan" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={FileText}
+            title="Laporan tidak ditemukan"
+            body="Data laporan belum termuat atau sudah tidak tersedia."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
+  }
+
   const m = STATUS_META[r.status]
 
   return (
@@ -265,7 +303,18 @@ export function DetailScreen({ id }: { id: string }) {
                   {[
                     { l: 'Edit Laporan', icon: Pencil, run: () => go('edit', { id }), dis: !EDITABLE(r) },
                     { l: 'Batalkan Laporan', icon: XCircle, run: () => (CANCELLABLE(r) ? setCancel(true) : setBlocked(true)), dis: r.status === 'dibatalkan' },
-                    { l: 'Bagikan Nomor Laporan', icon: Share2, run: () => toast(`Nomor #${r.id} disalin.`) },
+                    {
+                      l: 'Bagikan Nomor Laporan',
+                      icon: Share2,
+                      run: async () => {
+                        try {
+                          await navigator.clipboard?.writeText(r.id)
+                          toast(`Nomor #${r.id} disalin ke papan klip.`)
+                        } catch {
+                          toast(`Nomor laporan Anda: #${r.id}`)
+                        }
+                      },
+                    },
                   ].map((it) => (
                     <button
                       key={it.l}
@@ -505,13 +554,34 @@ export function EditScreen({ id }: { id: string }) {
   const { reports, updateReport, back } = useApp()
   const { categories: CATEGORIES } = useCategories()
   const toast = useToast()
-  const r = reports.find((x) => x.id === id)!
-  const locked = r.candidates > 0
-  const init = { name: r.items[0].name, color: r.items[0].color, position: r.position, secret: r.secret, category: r.items[0].category }
+  const r = reports.find((x) => x.id === id)
+  const locked = (r?.candidates ?? 0) > 0
+  const init = {
+    name: r?.items?.[0]?.name ?? '',
+    color: r?.items?.[0]?.color ?? 'Hitam',
+    position: r?.position ?? '',
+    secret: r?.secret ?? '',
+    category: r?.items?.[0]?.category ?? 'Elektronik',
+  }
   const [f, setF] = useState(init)
   const [busy, setBusy] = useState(false)
   const changed = JSON.stringify(f) !== JSON.stringify(init)
   const nameErr = f.name.trim().length < 5 ? 'Tulis nama dan merek barang (min. 5 karakter).' : undefined
+
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="Ubah Laporan" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={FileText}
+            title="Laporan tidak ditemukan"
+            body="Data laporan belum termuat atau sudah tidak tersedia."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
+  }
 
   return (
     <Screen

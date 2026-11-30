@@ -49,10 +49,52 @@ class StaffManagerController extends Controller
             $completed30[] = LaporanBarangHilang::where('status', 'selesai')->whereBetween('tanggal_kejadian', [$start, $end])->count();
         }
 
-        // 12 months
-        $labels12 = ['Des', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov'];
-        $reports12 = [12, 15, 18, 22, 19, 24, 28, 31, 27, 35, 42, $totalReports];
-        $completed12 = [10, 13, 16, 19, 17, 21, 25, 28, 24, 31, 38, $returnedReports];
+        // 12 months real database aggregation
+        $labels12 = [];
+        $reports12 = [];
+        $completed12 = [];
+        for ($m = 11; $m >= 0; $m--) {
+            $month = Carbon::now()->startOfMonth()->subMonths($m);
+            $labels12[] = $month->locale('id')->isoFormat('MMM');
+            $reports12[] = LaporanBarangHilang::whereYear('tanggal_kejadian', $month->year)
+                ->whereMonth('tanggal_kejadian', $month->month)
+                ->count();
+            $completed12[] = LaporanBarangHilang::where('status', 'selesai')
+                ->whereYear('tanggal_kejadian', $month->year)
+                ->whereMonth('tanggal_kejadian', $month->month)
+                ->count();
+        }
+
+        // Compute average resolution hours from completed reports
+        $completedSamples = LaporanBarangHilang::where('status', 'selesai')
+            ->get(['created_at', 'updated_at']);
+        $avgHours = $completedSamples->count() > 0
+            ? round($completedSamples->avg(fn ($lap) => max(0.1, $lap->created_at->diffInMinutes($lap->updated_at) / 60)), 1)
+            : 0;
+        $avgTimeLabel = $avgHours > 0 ? "{$avgHours} Jam" : '—';
+
+        // Compare recent 30 days vs previous 30 days for real KPI deltas
+        $now = Carbon::now();
+        $curStart = $now->copy()->subDays(30)->toDateString();
+        $prevStart = $now->copy()->subDays(60)->toDateString();
+        $prevEnd = $now->copy()->subDays(31)->toDateString();
+
+        $curTotal = LaporanBarangHilang::whereBetween('tanggal_kejadian', [$curStart, $now->toDateString()])->count();
+        $prevTotal = LaporanBarangHilang::whereBetween('tanggal_kejadian', [$prevStart, $prevEnd])->count();
+        $curDone = LaporanBarangHilang::where('status', 'selesai')->whereBetween('tanggal_kejadian', [$curStart, $now->toDateString()])->count();
+        $prevDone = LaporanBarangHilang::where('status', 'selesai')->whereBetween('tanggal_kejadian', [$prevStart, $prevEnd])->count();
+
+        $curRatio = $curTotal > 0 ? round(($curDone / $curTotal) * 100, 1) : 0;
+        $prevRatio = $prevTotal > 0 ? round(($prevDone / $prevTotal) * 100, 1) : 0;
+        $deltaRatio = round($curRatio - $prevRatio, 1);
+
+        $formatPctDelta = function (int $cur, int $prev): string {
+            if ($prev === 0) {
+                return $cur > 0 ? "+{$cur} baru" : '0%';
+            }
+            $pct = round((($cur - $prev) / $prev) * 100, 1);
+            return ($pct >= 0 ? '+' : '') . $pct . '%';
+        };
 
         $exportRows = LaporanBarangHilang::with(['items.kategori', 'stasiunDari', 'stasiunKe', 'user'])
             ->orderByDesc('id')
@@ -74,10 +116,14 @@ class StaffManagerController extends Controller
 
         return response()->json([
             'kpis' => [
-                'ratio'          => "{$ratio}%",
-                'avg_time'       => '2.4 Jam',
-                'total_reports'  => (string) $totalReports,
-                'completed'      => (string) $returnedReports,
+                'ratio'           => "{$ratio}%",
+                'avg_time'        => $avgTimeLabel,
+                'total_reports'   => (string) $totalReports,
+                'completed'       => (string) $returnedReports,
+                'delta_ratio'     => ($deltaRatio >= 0 ? '+' : '') . $deltaRatio . '% vs 30h',
+                'delta_avg_time'  => "{$completedSamples->count()} sampel selesai",
+                'delta_reports'   => $formatPctDelta($curTotal, $prevTotal) . ' (30h)',
+                'delta_completed' => $formatPctDelta($curDone, $prevDone) . ' (30h)',
             ],
             'series' => [
                 '7' => [

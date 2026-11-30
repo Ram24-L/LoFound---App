@@ -106,15 +106,16 @@ class WebhookController extends Controller
             || $request->has('courier_waybill_id')
             || count($payload) === 0;
 
+        $event = strtolower((string) $request->input('event', ''));
+        $isDashboardPing = count($payload) === 0 || $event === 'test';
+
         if ($isBiteshipPayload) {
-            if ($secret && $header !== '' && ! hash_equals($secret, $header)) {
+            if (! $isDashboardPing && $secret && ($header === '' || ! hash_equals($secret, $header))) {
                 return response()->json(['message' => 'Unauthorized webhook secret.'], 403);
             }
 
-            $event = strtolower((string) $request->input('event', ''));
-
             // Biteship dashboard ping / verification request
-            if (count($payload) === 0 || $event === 'test') {
+            if ($isDashboardPing) {
                 return response()->json(['ok' => true]);
             }
 

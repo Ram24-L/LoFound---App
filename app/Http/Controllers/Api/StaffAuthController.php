@@ -76,7 +76,8 @@ class StaffAuthController extends Controller
         }
         if ($request->hasHeader('X-Tab-Token')) {
             ResolveTabToken::revokeToken($request->header('X-Tab-Token'));
-        } else {
+        }
+        if (Auth::check()) {
             Auth::logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();

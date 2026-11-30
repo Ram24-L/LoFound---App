@@ -15,6 +15,7 @@ use App\Models\RiwayatLaporan;
 use App\Models\Stasiun;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class StaffCsController extends Controller
@@ -119,8 +120,7 @@ class StaffCsController extends Controller
         }
 
         // Generate code
-        $lastNum = BarangTemuan::max('id') ?? 0;
-        $kode = 'FND-' . str_pad($lastNum + 420, 4, '0', STR_PAD_LEFT);
+        $kode = BarangTemuan::generateKode();
 
         $bt = BarangTemuan::create([
             'kode'              => $kode,
@@ -356,8 +356,7 @@ class StaffCsController extends Controller
             $bt = $existingMatch?->barangTemuan;
 
             if (!$bt) {
-                $lastNum = BarangTemuan::max('id') ?? 0;
-                $btKode = 'FND-' . str_pad($lastNum + 420, 4, '0', STR_PAD_LEFT);
+                $btKode = BarangTemuan::generateKode();
                 $bt = BarangTemuan::create([
                     'kode'              => $btKode,
                     'petugas_id'        => $user->id,
@@ -405,35 +404,56 @@ class StaffCsController extends Controller
         };
 
         if ($action === 'approve') {
+            if ($klaim->status_verifikasi === 'disetujui') {
+                return response()->json([
+                    'message' => 'Klaim ini sudah disetujui sebelumnya.',
+                ], 422);
+            }
+
+            if (! $klaim->barangTemuan || ! $klaim->laporan) {
+                return response()->json([
+                    'message' => 'Data laporan atau barang temuan pada klaim tidak ditemukan.',
+                ], 422);
+            }
+
             // Approve: create BAST, update statuses
-            $klaim->update([
-                'status_verifikasi' => 'disetujui',
-                'verified_by'       => $user->id,
-                'catatan_cs'        => $request->input('note', ''),
-            ]);
+            [$bast, $bastKode, $qrPayload] = DB::transaction(function () use ($klaim, $user, $request) {
+                $klaim->update([
+                    'status_verifikasi' => 'disetujui',
+                    'verified_by'       => $user->id,
+                    'catatan_cs'        => $request->input('note', ''),
+                ]);
 
-            // Create BAST
-            $bastKode = BastPengambilan::generateKode();
-            $qrPayload = $bastKode . '-' . Str::upper(Str::random(4));
+                $existingBast = BastPengambilan::where('klaim_id', $klaim->id)->first();
+                if ($existingBast) {
+                    $bastKode = $existingBast->kode;
+                    $qrPayload = $existingBast->kode_qr ?: ($bastKode . '-' . Str::upper(Str::random(4)));
+                    $bast = $existingBast;
+                } else {
+                    $bastKode = BastPengambilan::generateKode();
+                    $qrPayload = $bastKode . '-' . Str::upper(Str::random(4));
+                    $bast = BastPengambilan::create([
+                        'kode'             => $bastKode,
+                        'klaim_id'         => $klaim->id,
+                        'kode_qr'          => $qrPayload,
+                        'metode_ambil'     => 'stasiun',
+                        'stasiun_ambil_id' => $klaim->barangTemuan->stasiun_temuan_id ?? $klaim->laporan->stasiun_ke_id,
+                    ]);
+                }
 
-            $bast = BastPengambilan::create([
-                'kode'            => $bastKode,
-                'klaim_id'        => $klaim->id,
-                'kode_qr'         => $qrPayload,
-                'metode_ambil'    => 'stasiun',
-                'stasiun_ambil_id' => $klaim->barangTemuan->stasiun_temuan_id,
-            ]);
+                // Update report status
+                $klaim->laporan->update(['status' => 'bast']);
+                RiwayatLaporan::create([
+                    'laporan_id' => $klaim->laporan->id,
+                    'waktu'      => now()->format('H:i'),
+                    'keterangan' => "Klaim disetujui. BAST {$bastKode} terbit.",
+                ]);
 
-            // Update report status
-            $klaim->laporan->update(['status' => 'bast']);
-            RiwayatLaporan::create([
-                'laporan_id' => $klaim->laporan->id,
-                'waktu'      => now()->format('H:i'),
-                'keterangan' => "Klaim disetujui. BAST {$bastKode} terbit.",
-            ]);
+                // Update found item status
+                $klaim->barangTemuan->update(['status_simpan' => 'Dalam Klaim']);
 
-            // Update found item status
-            $klaim->barangTemuan->update(['status_simpan' => 'Dalam Klaim']);
+                return [$bast, $bastKode, $qrPayload];
+            });
 
             AuditLog::record($user->id, $user->name . ' (CS)', 'Setujui klaim & terbitkan BAST', "{$klaim->kode} • BAST {$bastKode}");
 
@@ -489,12 +509,17 @@ class StaffCsController extends Controller
             ]);
 
         } elseif ($action === 'info') {
+            $infoMessage = trim((string) $request->input('message', ''));
+            $klaim->update([
+                'verified_by' => $user->id,
+                'catatan_cs'  => $infoMessage,
+            ]);
             $klaim->laporan->update(['status' => 'perlu_info']);
 
             RiwayatLaporan::create([
                 'laporan_id' => $klaim->laporan->id,
                 'waktu'      => now()->format('H:i'),
-                'keterangan' => 'Info tambahan diminta: ' . $request->input('message', ''),
+                'keterangan' => 'Info tambahan diminta: ' . $infoMessage,
             ]);
 
             AuditLog::record($user->id, $user->name . ' (CS)', 'Minta info tambahan', $klaim->kode);
@@ -502,7 +527,7 @@ class StaffCsController extends Controller
             NotificationService::notifyReport(
                 $klaim->laporan,
                 'Petugas CS Meminta Info Tambahan',
-                $request->input('message', 'Mohon lengkapi bukti kepemilikan Anda di aplikasi LoFound.'),
+                $infoMessage ?: 'Mohon lengkapi bukti kepemilikan Anda di aplikasi LoFound.',
                 [
                     'tone'        => 'warning',
                     'details'     => ['Kode Klaim' => $klaim->kode],
@@ -510,7 +535,10 @@ class StaffCsController extends Controller
                 ]
             );
 
-            return response()->json(['ok' => true]);
+            return response()->json([
+                'ok'    => true,
+                'claim' => $this->mapClaim($klaim->fresh(['laporan.detailBarang.kategori', 'laporan.user', 'barangTemuan', 'verifier'])),
+            ]);
         }
 
         return response()->json(['message' => 'Aksi tidak valid.'], 422);
@@ -689,9 +717,12 @@ class StaffCsController extends Controller
             'disetujui' => 'selesai',
             'ditolak'   => 'selesai',
         ];
+        $tab = ($k->status_verifikasi === 'menunggu' && $laporan?->status === 'perlu_info')
+            ? 'info'
+            : ($tabMap[$k->status_verifikasi] ?? 'baru');
 
-        // SLA: minutes since creation
-        $slaMin = (int) now()->diffInMinutes($k->created_at);
+        // SLA: elapsed minutes since creation (Carbon 3 diffInMinutes is signed)
+        $slaMin = (int) $k->created_at->diffInMinutes(now());
 
         return [
             'id'              => $k->id,
@@ -711,7 +742,7 @@ class StaffCsController extends Controller
             'submitted'       => $k->created_at->format('H:i'),
             'slaMin'          => max(0, 120 - $slaMin),
             'handler'         => $k->verifier ? $k->verifier->name : null,
-            'tab'             => $tabMap[$k->status_verifikasi] ?? 'baru',
+            'tab'             => $tab,
             'status'          => $k->status_verifikasi,
             'answer'          => $k->jawaban_rahasia ?: ($laporan?->ciri_rahasia ?? ''),
             'note'            => $k->catatan_cs,
@@ -729,7 +760,7 @@ class StaffCsController extends Controller
         $parts = explode(' ', $name);
         $masked = ($parts[0][0] ?? '') . '. ' . implode(' ', array_map(fn($p) => substr($p, 0, 1) . str_repeat('*', max(0, strlen($p) - 1)), array_slice($parts, 1)));
 
-        $slaMin = (int) now()->diffInMinutes($laporan->created_at);
+        $slaMin = (int) $laporan->created_at->diffInMinutes(now());
 
         $tab = match ($laporan->status) {
             'perlu_info' => 'info',

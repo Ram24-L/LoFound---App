@@ -55,6 +55,9 @@ class SendLoFoundNotification implements ShouldQueue
                     'email' => $this->email,
                     'error' => $e->getMessage(),
                 ]);
+                if ($this->type !== 'otp' && config('queue.default') !== 'sync') {
+                    throw $e;
+                }
             }
         }
 

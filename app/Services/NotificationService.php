@@ -49,7 +49,7 @@ class NotificationService
             'diterima'    => ['Laporan Diterima', 'info'],
             'pencarian'   => ['Dalam Pencarian', 'info'],
             'kandidat'    => ['Kandidat Ditemukan', 'info'],
-            'klaim'       => ['Menunggu Verifikasi', 'warning'],
+            'ditinjau'    => ['Menunggu Verifikasi', 'warning'],
             'perlu_info'  => ['Perlu Info Tambahan', 'warning'],
             'bast'        => ['BAST Diterbitkan', 'success'],
             'dikirim'     => ['Dalam Pengiriman', 'info'],

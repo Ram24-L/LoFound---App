@@ -146,6 +146,23 @@ class StaffLogisticsController extends Controller
         ]);
 
         $bast = BastPengambilan::with(['klaim.laporan', 'klaim.barangTemuan'])->findOrFail($id);
+
+        if ($bast->metode_ambil !== 'ekspedisi') {
+            return response()->json(['message' => 'Pesanan ini bukan metode pengiriman ekspedisi.'], 422);
+        }
+
+        if (! in_array($bast->status_bayar, ['lunas', 'dikemas', 'dikirim', 'retur', 'selesai'], true)) {
+            return response()->json([
+                'message' => 'Ongkos kirim belum dilunasi penumpang sehingga pengiriman belum dapat diproses.',
+            ], 422);
+        }
+
+        if ($bast->status_bayar === 'selesai') {
+            return response()->json([
+                'message' => 'Pengiriman ini sudah selesai diterima oleh penumpang.',
+            ], 422);
+        }
+
         $user = $request->user();
         $action = $request->input('action', 'ship');
         $manualAwb = trim((string) $request->input('awb', ''));

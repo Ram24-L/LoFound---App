@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, EyeOff, Mail, Pencil, Plus, Search, Trash2 } from 'lucide-react'
+import { AlertTriangle, Check, EyeOff, Mail, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { ADMIN_CATEGORIES, AUDIT, CATEGORIES, STAFF_USERS, STATIONS } from '../lib/data'
 import { Badge, Banner, Button, cx, Dialog, iconLibrary, Field, inputCls, useToast } from '../lib/ui'
 import { Modal, PageHead, Panel, Tabs, td, th } from './common'
@@ -31,6 +31,7 @@ export function MasterDataPage() {
   const [users, setUsers] = useState<any[]>(STAFF_USERS)
   const [iconPick, setIconPick] = useState<string | null>(null)
   const [warn, setWarn] = useState<string | null>(null)
+  const [createdCreds, setCreatedCreds] = useState<{ name: string; email: string; password: string } | null>(null)
   const [addCat, setAddCat] = useState(false)
   const [newCat, setNewCat] = useState('')
   const [addUser, setAddUser] = useState(false)
@@ -251,10 +252,18 @@ export function MasterDataPage() {
         station: nu.station,
       })
       setUsers((us) => [...us, res.user])
+      if (res.temporary_password) {
+        setCreatedCreds({ name: res.user.name, email: res.user.email, password: res.temporary_password })
+      }
       setAddUser(false)
       setUserErr('')
       setNu({ name: '', email: '', role: 'Petugas CS', station: 'Jakarta Kota' })
-      toast(`Akun staf baru (${nu.name}) berhasil ditambahkan ke database.`)
+      toast(
+        res.temporary_password
+          ? `Akun ${res.user.name} dibuat. Sandi sementara: ${res.temporary_password}`
+          : `Akun staf baru (${nu.name}) berhasil ditambahkan ke database.`,
+        { duration: 8000 }
+      )
     } catch (error: any) {
       setUserErr(error.message || 'Gagal menambahkan staf.')
     } finally {
@@ -307,6 +316,16 @@ export function MasterDataPage() {
           {warn}
         </Banner>
       )}
+      {createdCreds && (
+        <Banner
+          tone="info"
+          icon={Check}
+          className="mb-4"
+          action={<Button size="sm" variant="ghost" onClick={() => setCreatedCreds(null)}>Tutup</Button>}
+        >
+          Akun staf <b>{createdCreds.name}</b> ({createdCreds.email}) dibuat. Kata sandi awal: <code className="rounded bg-white px-1.5 py-0.5 font-mono font-bold text-ink">{createdCreds.password}</code>
+        </Banner>
+      )}
 
       {tab === 'cat' && (
         <Panel>
@@ -336,9 +355,8 @@ export function MasterDataPage() {
                               <button
                                 key={k}
                                 onClick={() => {
-                                  setCats((cs) => cs.map((x, j) => (j === i ? { ...x, icon: k } : x)))
                                   setIconPick(null)
-                                  saved()
+                                  handleUpdateCategory(c, { icon: k })
                                 }}
                                 className="flex size-11 items-center justify-center rounded-xl hover:bg-tint text-primary"
                               >

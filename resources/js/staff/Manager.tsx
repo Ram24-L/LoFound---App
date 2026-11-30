@@ -6,10 +6,10 @@ import { AuditTable } from './Admin'
 import { staffApi } from '../lib/api'
 import { downloadExcelFile, downloadPdfDocument } from '../lib/export'
 
-const DEFAULT_SERIES = {
-  '7': { labels: ['27 Okt', '28', '29', '30', '31', '1 Nov', 'Hari Ini'], a: [18, 22, 19, 25, 21, 16, 24], b: [14, 17, 16, 21, 19, 13, 20] },
-  '30': { labels: ['Mg 1', 'Mg 2', 'Mg 3', 'Mg 4', 'Mg 5'], a: [120, 138, 129, 151, 144], b: [98, 117, 114, 131, 129] },
-  '12': { labels: ['Des', 'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov'], a: [410, 380, 395, 450, 470, 430, 500, 520, 480, 510, 540, 396], b: [300, 290, 310, 360, 390, 360, 420, 445, 410, 440, 466, 342] },
+const EMPTY_SERIES = {
+  '7': { labels: ['H-6', 'H-5', 'H-4', 'H-3', 'H-2', 'Kemarin', 'Hari Ini'], a: [0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0] },
+  '30': { labels: ['Mg 1', 'Mg 2', 'Mg 3', 'Mg 4', 'Mg 5'], a: [0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0] },
+  '12': { labels: ['B-11', 'B-10', 'B-9', 'B-8', 'B-7', 'B-6', 'B-5', 'B-4', 'B-3', 'B-2', 'B-1', 'Bulan Ini'], a: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], b: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
 }
 
 export function DashboardPage() {
@@ -19,13 +19,17 @@ export function DashboardPage() {
   const [hover, setHover] = useState<number | null>(null)
   const [exp, setExp] = useState<'pdf' | 'xlsx' | null>(null)
   const [err, setErr] = useState('')
-  const [seriesData, setSeriesData] = useState<any>(DEFAULT_SERIES)
+  const [seriesData, setSeriesData] = useState<any>(EMPTY_SERIES)
   const [exportRows, setExportRows] = useState<Array<{ kode: string; tanggal: string; pelapor: string; kategori: string; barang: string; warna: string; rute: string; status: string }>>([])
   const [kpiData, setKpiData] = useState<any>({
-    ratio: '89.4%',
-    avg_time: '2.4 Jam',
-    total_reports: '123',
-    completed: '110',
+    ratio: '0%',
+    avg_time: '—',
+    total_reports: '0',
+    completed: '0',
+    delta_ratio: 'Memuat...',
+    delta_avg_time: 'Memuat...',
+    delta_reports: 'Memuat...',
+    delta_completed: 'Memuat...',
   })
 
   useEffect(() => {
@@ -35,10 +39,10 @@ export function DashboardPage() {
         if (res.series) setSeriesData(res.series)
         if (res.export_rows) setExportRows(res.export_rows)
       })
-      .catch(() => {})
+      .catch(() => setErr('Gagal memuat statistik eksekutif dari database.'))
   }, [])
 
-  const s = seriesData[range] || DEFAULT_SERIES[range]
+  const s = seriesData[range] || EMPTY_SERIES[range]
   const stationName = staffUser?.station ?? 'Jakarta Kota'
 
   const doExport = (k: 'pdf' | 'xlsx') => {
@@ -85,10 +89,10 @@ export function DashboardPage() {
   const path = (arr: number[]) => arr.map((v, i) => `${i ? 'L' : 'M'}${x(i)},${y(v)}`).join(' ')
 
   const kpis = [
-    { l: 'Rasio Kembali', v: kpiData.ratio, d: '+2.1 poin', up: true, icon: Percent, c: 'bg-mint text-success' },
-    { l: 'Rata-rata Waktu Temu', v: kpiData.avg_time, d: '-3 jam', up: true, icon: Timer, c: 'bg-tint text-primary' },
-    { l: 'Total Laporan', v: kpiData.total_reports, d: 'Real-time DB', up: true, icon: ClipboardList, c: 'bg-tint text-primary' },
-    { l: 'Barang Selesai', v: kpiData.completed, d: '+5%', up: true, icon: PackageCheck, c: 'bg-mint text-success' },
+    { l: 'Rasio Kembali', v: kpiData.ratio, d: kpiData.delta_ratio || 'Real-time DB', up: !String(kpiData.delta_ratio || '').startsWith('-'), icon: Percent, c: 'bg-mint text-success' },
+    { l: 'Rata-rata Waktu Temu', v: kpiData.avg_time, d: kpiData.delta_avg_time || 'Sampel selesai', up: true, icon: Timer, c: 'bg-tint text-primary' },
+    { l: 'Total Laporan', v: kpiData.total_reports, d: kpiData.delta_reports || 'Real-time DB', up: !String(kpiData.delta_reports || '').startsWith('-'), icon: ClipboardList, c: 'bg-tint text-primary' },
+    { l: 'Barang Selesai', v: kpiData.completed, d: kpiData.delta_completed || 'Real-time DB', up: !String(kpiData.delta_completed || '').startsWith('-'), icon: PackageCheck, c: 'bg-mint text-success' },
   ]
 
   return (
@@ -102,7 +106,7 @@ export function DashboardPage() {
               {exp === 'pdf' ? 'Menyiapkan file...' : 'Unduh Laporan PDF'}
             </Button>
             <Button variant="primary" icon={FileSpreadsheet} loading={exp === 'xlsx'} onClick={() => doExport('xlsx')}>
-              {exp === 'xlsx' ? 'Menyiapkan file...' : 'Ekspor Excel (.xlsx)'}
+              {exp === 'xlsx' ? 'Menyiapkan file...' : 'Ekspor Excel (.xls)'}
             </Button>
           </>
         }

@@ -42,6 +42,7 @@ Route::get('/payment/config', function (PaymentGatewayService $pg) {
 Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/auth/otp/send', [AuthController::class, 'sendOtp'])->middleware('throttle:10,1');
+Route::post('/auth/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:10,1');
 Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('auth');
 Route::get('/auth/user', [AuthController::class, 'user']);
 
@@ -66,6 +67,7 @@ Route::middleware('auth')->group(function () {
     Route::patch('/reports/{kode}', [ReportController::class, 'update']);
     Route::post('/reports/{kode}/reactivate', [ReportController::class, 'reactivate']);
     Route::get('/reports/{kode}/candidates', [ReportController::class, 'candidates']);
+    Route::post('/reports/{kode}/reject-candidates', [ReportController::class, 'rejectCandidates']);
     Route::post('/reports/{kode}/claim', [ReportController::class, 'claim']);
     Route::post('/reports/{kode}/bast', [ReportController::class, 'bast']);
     Route::post('/reports/{kode}/bast/sync-payment', [ReportController::class, 'syncPayment']);
@@ -86,10 +88,12 @@ Route::get('/staff/auth/user', [StaffAuthController::class, 'user']);
 
 // Protected Staff routes
 Route::middleware('auth')->prefix('staff')->group(function () {
-    // CS routes
+    // CS routes (Manager read-only for GET; mutations strictly CS & Admin)
     Route::middleware('staff.role:cs,admin,manager')->group(function () {
         Route::get('/cs/dashboard', [StaffCsController::class, 'dashboard']);
         Route::get('/cs/reports', [StaffCsController::class, 'activeReports']);
+    });
+    Route::middleware('staff.role:cs,admin')->group(function () {
         Route::post('/cs/found-items', [StaffCsController::class, 'storeFoundItem']);
         Route::patch('/cs/found-items/{kode}', [StaffCsController::class, 'updateFoundItem']);
         Route::post('/cs/found-items/{kode}/status', [StaffCsController::class, 'changeStatus']);
@@ -98,28 +102,32 @@ Route::middleware('auth')->prefix('staff')->group(function () {
         Route::post('/cs/bast/handover', [StaffCsController::class, 'handover']);
     });
 
-    // Logistics routes
+    // Logistics routes (Manager read-only for GET; mutations strictly Logistik & Admin)
     Route::middleware('staff.role:logistik,admin,manager')->group(function () {
         Route::get('/logistics/inventory', [StaffLogisticsController::class, 'inventory']);
+    });
+    Route::middleware('staff.role:logistik,admin')->group(function () {
         Route::patch('/logistics/found-items/{id}', [StaffLogisticsController::class, 'updateItem']);
         Route::post('/logistics/shipments/{id}/ship', [StaffLogisticsController::class, 'shipOrder']);
         Route::post('/logistics/shipments/{id}/sync-tracking', [StaffLogisticsController::class, 'syncTracking']);
     });
 
-    // Admin routes
+    // Admin routes (Manager read-only for GET/audit-logs; mutations strictly Admin)
     Route::middleware('staff.role:admin,manager')->group(function () {
         Route::get('/admin/users', [StaffAdminController::class, 'users']);
+        Route::get('/admin/categories', [StaffAdminController::class, 'categories']);
+        Route::get('/admin/stations', [StaffAdminController::class, 'stations']);
+        Route::get('/admin/audit-logs', [StaffAdminController::class, 'auditLogs']);
+    });
+    Route::middleware('staff.role:admin')->group(function () {
         Route::post('/admin/users', [StaffAdminController::class, 'storeUser']);
         Route::patch('/admin/users/{id}', [StaffAdminController::class, 'updateUser']);
-        Route::get('/admin/categories', [StaffAdminController::class, 'categories']);
         Route::post('/admin/categories', [StaffAdminController::class, 'storeCategory']);
         Route::patch('/admin/categories/{id}', [StaffAdminController::class, 'updateCategory']);
         Route::delete('/admin/categories/{id}', [StaffAdminController::class, 'deleteCategory']);
-        Route::get('/admin/stations', [StaffAdminController::class, 'stations']);
         Route::post('/admin/stations', [StaffAdminController::class, 'storeStation']);
         Route::patch('/admin/stations/{id}', [StaffAdminController::class, 'updateStation']);
         Route::delete('/admin/stations/{id}', [StaffAdminController::class, 'deleteStation']);
-        Route::get('/admin/audit-logs', [StaffAdminController::class, 'auditLogs']);
     });
 
     // Manager routes

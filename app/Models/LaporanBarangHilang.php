@@ -98,6 +98,12 @@ class LaporanBarangHilang extends Model
         $rejectedClaims = $this->klaim->where('status_verifikasi', 'ditolak')->count();
         $remainingAttempts = max(0, 2 - $rejectedClaims);
         $latestRejectedKlaim = $this->klaim->where('status_verifikasi', 'ditolak')->sortByDesc('id')->first();
+        $latestInfoEntry = $this->riwayat
+            ->sortByDesc('id')
+            ->first(fn ($r) => str_starts_with((string) $r->keterangan, 'Info tambahan diminta:'));
+        $infoRequestNote = $latestInfoEntry
+            ? trim(substr((string) $latestInfoEntry->keterangan, strlen('Info tambahan diminta:')))
+            : ($this->status === 'perlu_info' ? $latestKlaim?->catatan_cs : null);
         $latestBast  = $latestKlaim ? BastPengambilan::where('klaim_id', $latestKlaim->id)->latest()->first() : null;
         $foundItem   = $latestKlaim?->barangTemuan ?? $this->pencocokan->first()?->barangTemuan;
         $originStasiun = $foundItem?->stasiunTemuan ?? $this->stasiunKe;
@@ -129,6 +135,7 @@ class LaporanBarangHilang extends Model
             'rejectedClaims'  => $rejectedClaims,
             'claimLimitReached' => $rejectedClaims >= 2,
             'rejectionNote'   => $latestRejectedKlaim?->catatan_cs,
+            'infoRequestNote' => $infoRequestNote,
             'bastCode'        => $latestBast?->kode,
             'qrCode'          => $latestBast?->kode_qr ?? $latestBast?->kode,
             'awb'             => $latestBast?->nomor_resi,

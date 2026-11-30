@@ -70,6 +70,7 @@ export type Report = {
   rejectedClaims?: number
   claimLimitReached?: boolean
   rejectionNote?: string | null
+  infoRequestNote?: string | null
   bastCode?: string
   qrCode?: string
   awb?: string

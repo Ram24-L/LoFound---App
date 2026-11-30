@@ -55,6 +55,12 @@ class StaffAdminController extends Controller
 
         $user = User::findOrFail($id);
 
+        if ($user->id === $request->user()->id && $request->has('active') && ! $request->boolean('active')) {
+            return response()->json([
+                'message' => 'Tidak dapat menonaktifkan akun administrator Anda sendiri.',
+            ], 422);
+        }
+
         if ($request->has('active')) {
             $user->active = $request->boolean('active');
             $act = $user->active ? 'Aktifkan staf' : 'Nonaktifkan staf';
@@ -87,10 +93,11 @@ class StaffAdminController extends Controller
     public function storeUser(Request $request)
     {
         $request->validate([
-            'name'    => 'required|string|max:100',
-            'email'   => 'required|email|unique:users,email',
-            'role'    => 'required|string',
-            'station' => 'nullable|string',
+            'name'     => 'required|string|max:100',
+            'email'    => 'required|email|unique:users,email',
+            'role'     => 'required|string',
+            'station'  => 'nullable|string',
+            'password' => 'nullable|string|min:8',
         ]);
 
         $roleDbMap = [
@@ -110,10 +117,14 @@ class StaffAdminController extends Controller
             $stasiun = Stasiun::where('nama', $request->station)->first();
         }
 
+        $initialPassword = $request->filled('password')
+            ? (string) $request->input('password')
+            : \Illuminate\Support\Str::random(12);
+
         $user = User::create([
             'name'       => $request->name,
             'email'      => strtolower($request->email),
-            'password'   => Hash::make(\Illuminate\Support\Str::random(16)),
+            'password'   => Hash::make($initialPassword),
             'role'       => $roleDbMap[$request->role] ?? 'cs',
             'stasiun_id' => $stasiun?->id,
         ]);
@@ -129,6 +140,7 @@ class StaffAdminController extends Controller
                 'station' => $stasiun?->nama ?? 'Pusat',
                 'active'  => true,
             ],
+            'temporary_password' => $request->filled('password') ? null : $initialPassword,
         ]);
     }
 

@@ -55,7 +55,7 @@ class UploadController extends Controller
         $safeName = basename($filename);
         $relPath = 'ktp/' . $safeName;
 
-        $isAuthorizedStaff = $user && ($user->isStaff() || $user->role === 'debug');
+        $isAuthorizedStaff = $user && in_array($user->role, ['cs', 'debug'], true);
         $isClaimOwner = $user && KlaimVerifikasi::where('bukti_tambahan', 'like', "%{$safeName}")
             ->whereHas('laporan', fn ($q) => $q->where('user_id', $user->id))
             ->exists();

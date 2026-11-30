@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Check, Clock, Copy, Download, ImageDown, Lock, MapPin, Maximize2, RefreshCw, RotateCcw, ShieldCheck, Store, Truck, Users, X } from 'lucide-react'
-import { Badge, Banner, Button, cx, Field, inputCls, QRCode, RadioDot, RouteConnector, rupiah, Toggle, useAnimatedNumber, useCategories, useToast } from '../lib/ui'
+import { Badge, Banner, Button, cx, EmptyState, Field, inputCls, QRCode, RadioDot, RouteConnector, rupiah, Toggle, useAnimatedNumber, useCategories, useToast } from '../lib/ui'
 import type { PackageSpecs, ShippingRateOption } from '../lib/data'
 import { api, getTabToken, reportApi } from '../lib/api'
 import { downloadPdfDocument, downloadTicketImage } from '../lib/export'
@@ -12,10 +12,12 @@ export function BastScreen({ id }: { id: string }) {
   const { reports, replace, updateReport, back, user } = useApp()
   const { nonShippable } = useCategories()
   const toast = useToast()
-  const r = reports.find((x) => x.id === id)!
+  const r = reports.find((x) => x.id === id)
   const [method, setMethod] = useState<'A' | 'B'>('B')
   const shippable = !r?.items?.some((i) => nonShippable.includes(i.category))
   const [proxy, setProxy] = useState(false)
+  const [proxyName, setProxyName] = useState('')
+  const [busySave, setBusySave] = useState(false)
   const [zoom, setZoom] = useState(false)
   const [pdf, setPdf] = useState<'idle' | 'busy' | 'error'>('idle')
   const [qrCode, setQrCode] = useState(r?.qrCode || r?.bastCode || 'KCI-2026-089')
@@ -30,6 +32,21 @@ export function BastScreen({ id }: { id: string }) {
     else if (r?.bastCode) setQrCode(r.bastCode)
   }, [r?.qrCode, r?.bastCode])
 
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="BAST Digital" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={AlertCircle}
+            title="Data laporan tidak ditemukan"
+            body="Riwayat laporan belum termuat atau kode laporan tidak valid."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
+  }
+
   return (
     <Screen
       header={<TopBar title="BAST Digital" sub={`#${id}`} />}
@@ -38,15 +55,25 @@ export function BastScreen({ id }: { id: string }) {
           variant="cta"
           size="lg"
           full
+          loading={busySave}
+          disabled={m === 'A' && proxy && proxyName.trim().length < 3}
           onClick={async () => {
             if (m === 'B') return replace('shipping', { id })
+            setBusySave(true)
             try {
-              const res = await reportApi.bast(id, { method: 'stasiun' })
+              const res = await reportApi.bast(id, {
+                method: 'stasiun',
+                ...(proxy && proxyName.trim() ? { name: proxyName.trim() } : {}),
+              })
               if (res.qr) setQrCode(res.qr)
               updateReport(id, res.report)
-            } catch {}
-            toast('Metode pengambilan disimpan. Tunjukkan QR di Posko CS.')
-            back()
+              toast('Metode pengambilan disimpan. Tunjukkan QR di Posko CS.')
+              back()
+            } catch (err: any) {
+              toast(err?.message || 'Gagal menyimpan pilihan pengambilan BAST.', { tone: 'danger' })
+            } finally {
+              setBusySave(false)
+            }
           }}
         >
           {m === 'B' ? 'Lanjutkan' : 'Selesai'}
@@ -213,7 +240,9 @@ export function BastScreen({ id }: { id: string }) {
               <Toggle checked={proxy} onChange={setProxy} label="Diwakilkan?" description="Orang lain mengambil barang atas nama Anda." />
               {proxy && (
                 <div className="flex flex-col gap-3 pb-4">
-                  <Field label="Nama Pengambil">{(a) => <input {...a} className={inputCls() + ' h-12'} placeholder="Nama sesuai KTP" />}</Field>
+                  <Field label="Nama Pengambil">
+                    {(a) => <input {...a} value={proxyName} onChange={(e) => setProxyName(e.target.value)} className={inputCls() + ' h-12'} placeholder="Nama sesuai KTP pengambil" />}
+                  </Field>
                   <p className="flex items-start gap-1.5 rounded-xl bg-tint p-3 text-xs leading-5 text-primary-dark">
                     <Users className="mt-0.5 size-4 shrink-0" aria-hidden /> Pengambil wajib membawa surat kuasa bertanda tangan dan KTP asli miliknya.
                   </p>

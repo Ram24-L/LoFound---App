@@ -26,8 +26,15 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
   const [devOtp, setDevOtp] = useState<string | null>(null)
   const [resendSec, setResendSec] = useState(0)
   const [resending, setResending] = useState(false)
-  const [reset, setReset] = useState<'closed' | 'form' | 'sent'>('closed')
+  const [reset, setReset] = useState<'closed' | 'form' | 'verify' | 'sent'>('closed')
   const [resetContact, setResetContact] = useState('')
+  const [resetOtp, setResetOtp] = useState('')
+  const [resetPw, setResetPw] = useState('')
+  const [resetPw2, setResetPw2] = useState('')
+  const [resetDevOtp, setResetDevOtp] = useState<string | null>(null)
+  const [resetErr, setResetErr] = useState('')
+  const [resetBusy, setResetBusy] = useState(false)
+  const [privacyOpen, setPrivacyOpen] = useState(false)
   const locked = tries >= 5
   const reg = mode === 'register'
   const st = strength(f.pw)
@@ -236,18 +243,104 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
             </form>
           )}
           <p className="mt-4 text-center text-xs leading-5 text-muted">
-            Dengan masuk, Anda menyetujui <button className="font-bold text-primary underline">Kebijakan Privasi (UU PDP)</button>.
+            Dengan masuk, Anda menyetujui <button type="button" onClick={() => setPrivacyOpen(true)} className="font-bold text-primary underline">Kebijakan Privasi (UU PDP)</button>.
           </p>
         </div>
       </div>
 
-      <Sheet open={reset !== 'closed'} onClose={() => setReset('closed')} title="Atur Ulang Kata Sandi">
+      <Sheet open={privacyOpen} onClose={() => setPrivacyOpen(false)} title="Kebijakan Privasi & Pelindungan Data (UU PDP)">
+        <div className="flex flex-col gap-3 text-xs leading-5 text-muted">
+          <p className="text-ink font-semibold">LoFound KAI Commuter mematuhi UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi (UU PDP).</p>
+          <p>• Data kontak (Email/WhatsApp) hanya dipakai untuk autentikasi OTP dan pemberitahuan status laporan kehilangan Anda.</p>
+          <p>• NIK dan foto KTP saat verifikasi klaim dienkripsi aksesnya, hanya dapat dilihat Petugas CS verifikator yang berwenang, dan tidak dibagikan ke pihak lain.</p>
+          <p>• Anda berhak menghapus akun dan data pribadi secara permanen melalui menu Profil kapan saja.</p>
+          <Button variant="primary" full onClick={() => setPrivacyOpen(false)}>
+            Saya Mengerti
+          </Button>
+        </div>
+      </Sheet>
+
+      <Sheet
+        open={reset !== 'closed'}
+        onClose={() => {
+          setReset('closed')
+          setResetErr('')
+        }}
+        title="Atur Ulang Kata Sandi"
+      >
         {reset === 'form' ? (
           <div className="flex flex-col gap-4">
-            <p className="text-sm text-muted">Masukkan email atau nomor WhatsApp akun Anda. Kami akan mengirim tautan untuk membuat kata sandi baru.</p>
-            <Field label="Email / Nomor WhatsApp">{(a) => <input {...a} value={resetContact} onChange={(e) => setResetContact(e.target.value)} placeholder="nama@mail.com" className={inputCls() + ' h-12'} />}</Field>
-            <Button variant="cta" size="lg" full onClick={() => setReset('sent')} disabled={!validContact(resetContact)}>
-              Kirim Tautan Reset
+            <p className="text-sm text-muted">Masukkan email atau nomor WhatsApp akun Anda. Kami akan mengirimkan kode OTP verifikasi untuk mengatur ulang kata sandi.</p>
+            <Field label="Email / Nomor WhatsApp" error={resetErr}>
+              {(a) => <input {...a} value={resetContact} onChange={(e) => setResetContact(e.target.value)} placeholder="nama@mail.com atau 0812xxxx" className={inputCls(!!resetErr) + ' h-12'} />}
+            </Field>
+            <Button
+              variant="cta"
+              size="lg"
+              full
+              loading={resetBusy}
+              disabled={!validContact(resetContact) || resetBusy}
+              onClick={async () => {
+                setResetErr('')
+                setResetBusy(true)
+                try {
+                  const res = await authApi.sendOtp(resetContact.trim(), 'reset')
+                  setResetDevOtp(res.dev_otp ?? null)
+                  setResetOtp('')
+                  setResetPw('')
+                  setResetPw2('')
+                  setReset('verify')
+                } catch (err: any) {
+                  setResetErr(err.message || 'Gagal mengirim kode OTP.')
+                } finally {
+                  setResetBusy(false)
+                }
+              }}
+            >
+              Kirim Kode OTP
+            </Button>
+          </div>
+        ) : reset === 'verify' ? (
+          <div className="flex flex-col gap-3">
+            {resetDevOtp && (
+              <p className="rounded-xl bg-tint px-3 py-2 text-xs font-bold text-primary">
+                Mode Dev: Kode OTP Reset Anda {resetDevOtp}
+              </p>
+            )}
+            <Field label="Kode OTP (6 angka)">
+              {(a) => <input {...a} inputMode="numeric" maxLength={6} value={resetOtp} onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, ''))} placeholder="000000" className={inputCls() + ' h-12 text-center font-mono text-lg font-bold tracking-[0.4em]'} />}
+            </Field>
+            <Field label="Kata Sandi Baru">
+              {(a) => <input {...a} type="password" value={resetPw} onChange={(e) => setResetPw(e.target.value)} placeholder="Minimal 8 karakter" className={inputCls() + ' h-12'} />}
+            </Field>
+            <Field label="Konfirmasi Kata Sandi Baru" error={resetErr}>
+              {(a) => <input {...a} type="password" value={resetPw2} onChange={(e) => setResetPw2(e.target.value)} placeholder="Ulangi kata sandi baru" className={inputCls(!!resetErr) + ' h-12'} />}
+            </Field>
+            <Button
+              variant="cta"
+              size="lg"
+              full
+              loading={resetBusy}
+              disabled={resetOtp.length !== 6 || resetPw.length < 8 || resetBusy}
+              onClick={async () => {
+                if (resetPw !== resetPw2) {
+                  setResetErr('Konfirmasi kata sandi baru belum sama.')
+                  return
+                }
+                setResetErr('')
+                setResetBusy(true)
+                try {
+                  await authApi.resetPassword(resetContact.trim(), resetOtp, resetPw, resetPw2)
+                  setF((prev) => ({ ...prev, contact: resetContact.trim(), pw: '' }))
+                  setReset('sent')
+                } catch (err: any) {
+                  setResetErr(err.message || 'Gagal memperbarui kata sandi.')
+                } finally {
+                  setResetBusy(false)
+                }
+              }}
+            >
+              Simpan Kata Sandi Baru
             </Button>
           </div>
         ) : (
@@ -255,10 +348,8 @@ export function AuthScreen({ mode: initial = 'login' }: { mode?: 'login' | 'regi
             <span className="lf-pop flex size-16 items-center justify-center rounded-3xl bg-mint text-success">
               <MailCheck className="size-8" aria-hidden />
             </span>
-            <p className="text-sm text-ink">
-              Tautan reset dikirim ke <b>{resetContact.includes('@') ? resetContact.slice(0, 2) + '***@' + resetContact.split('@')[1] : 'ra***@mail.com'}</b>
-            </p>
-            <p className="text-xs text-muted">Tautan berlaku 30 menit. Periksa folder spam bila belum masuk.</p>
+            <p className="text-sm font-bold text-ink">Kata sandi berhasil diperbarui</p>
+            <p className="text-xs text-muted">Silakan masuk menggunakan kata sandi baru Anda.</p>
             <Button variant="outline" full onClick={() => setReset('closed')}>
               Kembali ke Masuk
             </Button>

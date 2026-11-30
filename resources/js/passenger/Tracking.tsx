@@ -17,9 +17,9 @@ function getClaimLimitState(r?: Report | null) {
 }
 
 export function TrackingScreen({ id }: { id: string }) {
-  const { reports, go, updateReport, refreshReports } = useApp()
+  const { reports, go, back, updateReport, refreshReports } = useApp()
   const toast = useToast()
-  const r = reports.find((x) => x.id === id)!
+  const r = reports.find((x) => x.id === id)
   const [itemTab, setItemTab] = useState(0)
   const [loadErr, setLoadErr] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -27,18 +27,33 @@ export function TrackingScreen({ id }: { id: string }) {
   const [candidatesList, setCandidatesList] = useState<any[]>([])
   const startY = useRef<number | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const view: View = loadErr ? 'error' : r.status === 'kandidat' && r.candidates > 1 ? 'multi' : r.status
+  const view: View = loadErr ? 'error' : r?.status === 'kandidat' && (r?.candidates ?? 0) > 1 ? 'multi' : (r?.status ?? 'diterima')
 
   // Fetch real candidates from API when status is kandidat
   useEffect(() => {
-    if (r.status === 'kandidat' || r.status === 'ditinjau') {
+    if (r && (r.status === 'kandidat' || r.status === 'ditinjau')) {
       reportApi.candidates(id)
         .then((data) => {
           if (data && data.length > 0) setCandidatesList(data)
         })
         .catch(() => {})
     }
-  }, [id, r.status])
+  }, [id, r?.status])
+
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="Status Laporan" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={AlertCircle}
+            title="Laporan tidak ditemukan"
+            body="Data laporan belum termuat atau kode laporan tidak valid."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
+  }
 
   const setView = (v: View) => {
     setLoadErr(v === 'error')
@@ -173,7 +188,7 @@ export function TrackingScreen({ id }: { id: string }) {
                       return <Badge tone={shipMeta.shortTone}>{shipMeta.shortBadge}</Badge>
                     })()}
                   </div>
-                  {active && activePanel(i)}
+                  {active && activePanel(i, r)}
                 </li>
               )
             })}
@@ -195,7 +210,8 @@ export function TrackingScreen({ id }: { id: string }) {
     </Screen>
   )
 
-  function activePanel(step: number) {
+  function activePanel(step: number, report: Report) {
+    const r = report
     if (step === 0 || step === 1)
       return (
         <div className="mt-3 flex flex-col gap-2.5">
@@ -279,15 +295,17 @@ export function TrackingScreen({ id }: { id: string }) {
       if (s === 'perlu_info')
         return (
           <div className="mt-3 flex flex-col gap-3 rounded-2xl bg-warn-soft p-3">
-            <p className="text-xs font-bold text-warn">Pesan dari Petugas CS • Rina K.</p>
-            <p className="text-[13px] leading-5 text-ink">"Mohon unggah foto label nomor seri di bagian bawah laptop atau bukti pembelian agar kami dapat memastikan kepemilikan."</p>
+            <p className="text-xs font-bold text-warn">Pesan dari Petugas CS</p>
+            <p className="text-[13px] leading-5 text-ink">
+              {r.infoRequestNote || 'Mohon lengkapi bukti kepemilikan atau ciri spesifik barang agar petugas CS dapat memastikan kepemilikan Anda.'}
+            </p>
             {claimLocked && limitNotice}
             <Button variant="cta" full disabled={claimLocked} onClick={() => go('candidates', { id })}>
               {claimLocked ? 'Batas Klaim Online Tercapai (2/2)' : 'Lengkapi Data'}
             </Button>
             {!claimLocked && (
               <p className="flex items-center gap-1 text-xs text-warn">
-                <Hourglass className="size-3.5" aria-hidden /> Batas 24 jam • sisa 21:40:12
+                <Hourglass className="size-3.5" aria-hidden /> Mohon lengkapi maksimal dalam 24 jam sejak permintaan petugas
               </p>
             )}
           </div>
@@ -420,6 +438,21 @@ export function CandidatesScreen({ id }: { id: string }) {
   const choose = (cid: string) => setSel((s) => (multi ? (s.includes(cid) ? s.filter((x) => x !== cid) : [...s, cid]) : [cid]))
   const matchMeta = { Tinggi: { w: 'w-full', c: 'bg-success', tone: 'success' as const }, Sedang: { w: 'w-2/3', c: 'bg-[#f2c94c]', tone: 'warn' as const }, Rendah: { w: 'w-1/3', c: 'bg-coral', tone: 'coral' as const } }
 
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="Kandidat Barang" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={AlertCircle}
+            title="Laporan tidak ditemukan"
+            body="Data laporan belum termuat atau kode laporan tidak valid."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
+  }
+
   return (
     <Screen
       header={<TopBar title="Kandidat Barang" sub={`#${id} • ${candsList.length} kandidat`} />}
@@ -515,11 +548,16 @@ export function CandidatesScreen({ id }: { id: string }) {
           <>
             <Button
               full
-              onClick={() => {
-                updateReport(id, { status: 'pencarian', candidates: 0 })
-                setNoneDialog(false)
-                toast('Terima kasih. Petugas melanjutkan pencarian.')
-                back()
+              onClick={async () => {
+                try {
+                  const res = await reportApi.rejectCandidates(id)
+                  updateReport(id, res.report)
+                  setNoneDialog(false)
+                  toast('Terima kasih. Petugas melanjutkan pencarian.')
+                  back()
+                } catch (err: any) {
+                  toast(err?.message || 'Gagal memperbarui status laporan.', { tone: 'danger' })
+                }
               }}
             >
               Ya, Tidak Ada yang Cocok
@@ -542,7 +580,7 @@ let nikOnFile = false
 export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; candidates?: string[] }) {
   const { updateReport, back, reports, user } = useApp()
   const toast = useToast()
-  const r = reports.find((x) => x.id === id)!
+  const r = reports.find((x) => x.id === id)
   const [apiCands, setApiCands] = useState<any[]>([])
   const ktpFileRef = useRef<HTMLInputElement>(null)
 
@@ -584,7 +622,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
   const nikErr = needNik && nik.length !== 16 ? 'NIK terdiri dari 16 digit angka.' : ''
   const ansErr = (cid: string) => ((answers[cid] ?? '').trim().length < 10 ? 'Jelaskan lebih rinci agar CS dapat memverifikasi (min. 10 karakter).' : '')
   const { remainingClaims, claimLocked, poskoLabel } = getClaimLimitState(r)
-  const valid = !claimLocked && ktp === 'ok' && !nikErr && cands.every((c) => !ansErr(c.id)) && agree
+  const valid = Boolean(r) && !claimLocked && ktp === 'ok' && !nikErr && cands.every((c) => !ansErr(c.id)) && agree
 
   const handleKtpFile = async (f?: File) => {
     if (!f) return
@@ -597,18 +635,30 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
         url: res.url,
       })
       setKtp('ok')
-    } catch {
-      setKtpMeta({
-        name: f.name || `Identitas_${(user?.name || 'Penumpang').replace(/\s+/g, '_')}.jpg`,
-        size: ((f.size || 500000) / 1024 / 1024).toFixed(1) + ' MB',
-        url: '',
-      })
-      setKtp('ok')
+    } catch (err: any) {
+      setKtpMeta(null)
+      setKtp('failed')
+      toast(err?.message || 'Gagal mengunggah foto KTP. Silakan coba lagi.', { tone: 'danger' })
     }
   }
 
   const uploadKtp = () => {
     ktpFileRef.current?.click()
+  }
+
+  if (!r) {
+    return (
+      <Screen header={<TopBar title="Ajukan Klaim Kepemilikan" sub={`#${id}`} />}>
+        <div className="p-5">
+          <EmptyState
+            icon={AlertCircle}
+            title="Laporan tidak ditemukan"
+            body="Data laporan belum termuat atau kode laporan tidak valid."
+            action={<Button variant="outline" onClick={back}>Kembali</Button>}
+          />
+        </div>
+      </Screen>
+    )
   }
 
   if (done)
@@ -647,7 +697,8 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
                 candidates,
                 answers,
                 nik: nik || user?.nik || undefined,
-                ktp_url: ktpMeta?.url || ktpMeta?.name || undefined,
+                ktp_url: ktpMeta?.url || undefined,
+                extras: extras.length > 0 ? extras.join(', ') : undefined,
               })
               nikOnFile = true
               updateReport(id, res.report)
@@ -719,10 +770,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
                     </button>
                   </>
                 ) : (
-                  <Button variant="outline" size="sm" icon={RefreshCw} onClick={() => {
-                      setKtp('uploading')
-                      setTimeout(() => setKtp('ok'), 600)
-                    }}>
+                  <Button variant="outline" size="sm" icon={RefreshCw} onClick={uploadKtp}>
                     Ulangi
                   </Button>
                 )}
@@ -730,6 +778,7 @@ export function ClaimScreen({ id, candidates = ['FND-0412'] }: { id: string; can
             )}
             <div id="ktp-err" aria-live="polite">
               {ktp === 'blur' && <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger"><AlertCircle className="size-3.5" aria-hidden />Foto kurang jelas. Pastikan seluruh kartu terlihat.</p>}
+              {ktp === 'failed' && <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger"><AlertCircle className="size-3.5" aria-hidden />Gagal mengunggah foto identitas. Pastikan ukuran file maksimal 5 MB dan coba lagi.</p>}
               {ktp === 'none' && touched.ktp && <p className="mt-1.5 flex items-center gap-1 text-xs font-medium text-danger"><AlertCircle className="size-3.5" aria-hidden />Foto identitas wajib diunggah.</p>}
             </div>
           </div>

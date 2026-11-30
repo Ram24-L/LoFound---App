@@ -571,7 +571,8 @@ class LoFoundCrudRbacTest extends TestCase
         $this->assertNotNull($bast);
         $this->assertNotEmpty($bast->kode_qr);
 
-        // Step 4: Penumpang memilih pengiriman ekspedisi & membayar
+        // Step 4: Penumpang memilih pengiriman ekspedisi & membayar (simulasi tanpa Midtrans live key)
+        config()->set('services.midtrans.server_key', null);
         $bastChoiceRes = $this->actingAs($passenger)->postJson("/api/reports/{$reportKode}/bast", [
             'method'     => 'ekspedisi',
             'courier'    => 'KAI Logistik Express',

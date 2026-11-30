@@ -462,7 +462,7 @@ class BiteshipService
             return 'delivered';
         }
 
-        if (in_array($normStatus, ['picked', 'dropping_off', 'in_transit', 'on_hold'], true)) {
+        if (in_array($normStatus, ['picked', 'dropping_off', 'in_transit'], true)) {
             if (! in_array($bast->status_bayar, ['selesai'], true)) {
                 $updateBast['status_bayar'] = 'dikirim';
             }

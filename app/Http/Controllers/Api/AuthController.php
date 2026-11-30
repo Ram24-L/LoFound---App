@@ -26,15 +26,23 @@ class AuthController
             'password' => 'required|string',
         ]);
 
-        $contact = $request->input('contact');
-        $field = filter_var($contact, FILTER_VALIDATE_EMAIL) ? 'email' : 'phone';
+        $contact = trim((string) $request->input('contact'));
+        $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
 
-        $user = User::where($field, $contact)->first();
+        $user = $isEmail
+            ? User::where('email', strtolower($contact))->first()
+            : User::whereIn('phone', OtpService::phoneVariants($contact))->first();
 
         if (! $user || ! Hash::check($request->input('password'), $user->password)) {
             throw ValidationException::withMessages([
                 'contact' => ['Email/nomor atau kata sandi tidak sesuai.'],
             ]);
+        }
+
+        if ($user->role !== 'penumpang') {
+            return response()->json([
+                'message' => 'Akun petugas tidak dapat masuk melalui portal penumpang. Silakan gunakan portal petugas.',
+            ], 403);
         }
 
         if ($user->active === false) {
@@ -60,7 +68,7 @@ class AuthController
             'otp'      => (app()->isProduction() ? 'required' : 'nullable') . '|string|size:6',
         ]);
 
-        $contact = $request->input('contact');
+        $contact = OtpService::normalizeContact((string) $request->input('contact'));
         $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
 
         if (($request->filled('otp') || app()->isProduction()) && ! $otpService->verify($contact, (string) $request->input('otp'))) {
@@ -69,9 +77,12 @@ class AuthController
             ]);
         }
 
-        // Check uniqueness
-        $field = $isEmail ? 'email' : 'phone';
-        if (User::where($field, $contact)->exists()) {
+        // Check uniqueness (including +62 / 08 phone variants)
+        $exists = $isEmail
+            ? User::where('email', $contact)->exists()
+            : User::whereIn('phone', OtpService::phoneVariants($contact))->exists();
+
+        if ($exists) {
             throw ValidationException::withMessages([
                 'contact' => ['Akun dengan ' . ($isEmail ? 'email' : 'nomor') . ' ini sudah terdaftar.'],
             ]);
@@ -98,7 +109,8 @@ class AuthController
     {
         if ($request->hasHeader('X-Tab-Token')) {
             ResolveTabToken::revokeToken($request->header('X-Tab-Token'));
-        } else {
+        }
+        if (Auth::guard('web')->check()) {
             Auth::guard('web')->logout();
             $request->session()->invalidate();
             $request->session()->regenerateToken();
@@ -126,26 +138,89 @@ class AuthController
         $request->validate([
             'contact' => 'nullable|string',
             'phone'   => 'nullable|string',
-            'purpose' => 'nullable|string|in:login,register',
+            'purpose' => 'nullable|string|in:login,register,reset',
         ]);
 
-        $contact = trim((string) ($request->input('contact') ?: $request->input('phone')));
-        if (! $contact) {
+        $rawContact = trim((string) ($request->input('contact') ?: $request->input('phone')));
+        if (! $rawContact) {
             throw ValidationException::withMessages([
                 'contact' => ['Nomor WhatsApp atau email wajib diisi.'],
             ]);
         }
 
+        $contact = OtpService::normalizeContact($rawContact);
+        $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
+
         if ($request->input('purpose') === 'register') {
-            $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
-            if (User::where($isEmail ? 'email' : 'phone', $contact)->exists()) {
+            $exists = $isEmail
+                ? User::where('email', $contact)->exists()
+                : User::whereIn('phone', OtpService::phoneVariants($contact))->exists();
+            if ($exists) {
                 throw ValidationException::withMessages([
                     'contact' => ['Akun dengan ' . ($isEmail ? 'email' : 'nomor') . ' ini sudah terdaftar. Silakan masuk.'],
                 ]);
             }
         }
 
+        if ($request->input('purpose') === 'reset') {
+            $user = $isEmail
+                ? User::where('email', $contact)->first()
+                : User::whereIn('phone', OtpService::phoneVariants($contact))->first();
+
+            if (! $user) {
+                throw ValidationException::withMessages([
+                    'contact' => ['Akun dengan ' . ($isEmail ? 'email' : 'nomor') . ' ini tidak ditemukan.'],
+                ]);
+            }
+            if ($user->role !== 'penumpang') {
+                return response()->json([
+                    'message' => 'Reset sandi portal ini hanya untuk akun penumpang.',
+                ], 403);
+            }
+        }
+
         return response()->json($otpService->send($contact));
+    }
+
+    public function resetPassword(Request $request, OtpService $otpService): JsonResponse
+    {
+        $request->validate([
+            'contact'  => 'required|string',
+            'otp'      => 'required|string|size:6',
+            'password' => 'required|string|min:8|confirmed',
+        ]);
+
+        $contact = OtpService::normalizeContact((string) $request->input('contact'));
+        $isEmail = (bool) filter_var($contact, FILTER_VALIDATE_EMAIL);
+
+        $user = $isEmail
+            ? User::where('email', $contact)->first()
+            : User::whereIn('phone', OtpService::phoneVariants($contact))->first();
+
+        if (! $user) {
+            throw ValidationException::withMessages([
+                'contact' => ['Akun dengan ' . ($isEmail ? 'email' : 'nomor') . ' ini tidak ditemukan.'],
+            ]);
+        }
+
+        if ($user->role !== 'penumpang') {
+            return response()->json([
+                'message' => 'Reset sandi portal ini hanya untuk akun penumpang.',
+            ], 403);
+        }
+
+        if (! $otpService->verify($contact, (string) $request->input('otp'))) {
+            throw ValidationException::withMessages([
+                'otp' => ['Kode OTP tidak valid atau sudah kedaluwarsa.'],
+            ]);
+        }
+
+        $user->password = $request->input('password');
+        $user->save();
+
+        return response()->json([
+            'message' => 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.',
+        ]);
     }
 
     public function updateProfile(Request $request): JsonResponse
@@ -215,6 +290,16 @@ class AuthController
 
         $bast = \App\Models\BastPengambilan::whereHas('klaim.laporan', fn ($q) => $q->where('user_id', $user->id))
             ->findOrFail($id);
+
+        $isLocked = ! in_array($bast->status_bayar ?? 'pending', ['pending', 'gagal'], true)
+            || ! empty($bast->nomor_resi)
+            || $bast->waktu_serah_terima !== null;
+
+        if ($isLocked) {
+            return response()->json([
+                'message' => 'Transaksi yang sudah dibayar, memiliki resi, atau telah diserahterimakan tidak dapat dihapus.',
+            ], 422);
+        }
 
         $bast->delete();
 

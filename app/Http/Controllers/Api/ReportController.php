@@ -39,17 +39,19 @@ class ReportController
     public function store(Request $request): JsonResponse
     {
         $request->validate([
-            'items'          => 'required|array|min:1|max:5',
-            'items.*.name'   => 'required|string|min:5|max:80',
-            'items.*.category' => 'required|string',
-            'items.*.color'  => 'nullable|string',
-            'from'           => 'required|string',
-            'to'             => 'required|string',
-            'date'           => 'required|string',
-            'time'           => 'required|string',
-            'position'       => 'nullable|string',
-            'secret'         => 'nullable|string|max:500',
-            'notify'         => 'boolean',
+            'items'            => 'required|array|min:1|max:5',
+            'items.*.name'     => 'required|string|min:5|max:80',
+            'items.*.category' => 'required|string|exists:kategori_barang,nama',
+            'items.*.color'    => 'nullable|string',
+            'from'             => 'required|string',
+            'to'               => 'required|string',
+            'date'             => 'required|string',
+            'time'             => 'required|string',
+            'position'         => 'nullable|string',
+            'secret'           => 'nullable|string|max:500',
+            'photo_url'        => 'nullable|string|max:2048',
+            'foto_referensi'   => 'nullable|string|max:2048',
+            'notify'           => 'boolean',
         ]);
 
         // Stage-1 Anti-Spam: limit active reports created today per account
@@ -88,11 +90,11 @@ class ReportController
             ]);
 
             foreach ($request->input('items') as $i => $item) {
-                $kategori = KategoriBarang::where('nama', $item['category'])->first();
+                $kategori = KategoriBarang::where('nama', $item['category'])->firstOrFail();
                 DetailBarangHilang::create([
                     'laporan_id'  => $laporan->id,
                     'sub_kode'    => chr(65 + $i), // A, B, C...
-                    'kategori_id' => $kategori?->id ?? 1,
+                    'kategori_id' => $kategori->id,
                     'nama_barang' => $item['name'],
                     'warna'       => ! empty($item['color']) ? $item['color'] : 'Hitam',
                 ]);
@@ -335,6 +337,12 @@ class ReportController
 
         [$kode1, $kode2] = $request->input('ids');
 
+        if ($kode1 === $kode2) {
+            return response()->json([
+                'error' => 'Tidak dapat menggabungkan laporan dengan dirinya sendiri.',
+            ], 422);
+        }
+
         $lap1 = LaporanBarangHilang::where('kode', $kode1)
             ->where('user_id', $request->user()->id)
             ->firstOrFail();
@@ -342,6 +350,19 @@ class ReportController
         $lap2 = LaporanBarangHilang::where('kode', $kode2)
             ->where('user_id', $request->user()->id)
             ->firstOrFail();
+
+        $disallowedStatuses = ['selesai', 'dibatalkan', 'kedaluwarsa', 'bast', 'dikirim'];
+        if (in_array($lap1->status, $disallowedStatuses, true) || in_array($lap2->status, $disallowedStatuses, true)) {
+            return response()->json([
+                'error' => 'Laporan yang sudah selesai, dibatalkan, atau masuk tahap BAST tidak dapat digabungkan.',
+            ], 422);
+        }
+
+        if (($lap1->items()->count() + $lap2->items()->count()) > 5) {
+            return response()->json([
+                'error' => 'Total barang setelah penggabungan melebihi batas maksimal 5 barang.',
+            ], 422);
+        }
 
         // Validate same route and date
         if (
@@ -427,6 +448,36 @@ class ReportController
     }
 
     /**
+     * POST /api/reports/{kode}/reject-candidates — passenger confirms no candidate matches
+     */
+    public function rejectCandidates(Request $request, string $kode): JsonResponse
+    {
+        $laporan = LaporanBarangHilang::where('kode', $kode)
+            ->where('user_id', $request->user()->id)
+            ->firstOrFail();
+
+        if (! in_array($laporan->status, ['kandidat', 'perlu_info'], true)) {
+            return response()->json([
+                'message' => 'Laporan tidak sedang berada pada tahap tinjau kandidat.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($laporan) {
+            $laporan->pencocokan()->update(['status_cocok' => 'ditolak']);
+            $laporan->update(['status' => 'pencarian']);
+            RiwayatLaporan::create([
+                'laporan_id' => $laporan->id,
+                'waktu'      => now()->format('H:i'),
+                'keterangan' => 'Pelapor menyatakan kandidat tidak cocok — pencarian aktif dilanjutkan',
+            ]);
+        });
+
+        return response()->json([
+            'report' => $laporan->fresh()->toReportArray(),
+        ]);
+    }
+
+    /**
      * POST /api/reports/{kode}/claim — submit claim verification
      */
     public function claim(Request $request, string $kode): JsonResponse
@@ -448,6 +499,7 @@ class ReportController
             'answers.*'        => 'required|string|min:10',
             'nik'              => 'nullable|string|size:16',
             'ktp_url'          => 'nullable|string',
+            'extras'           => 'nullable|string|max:1000',
         ]);
 
         $laporan = LaporanBarangHilang::where('kode', $kode)
@@ -474,8 +526,9 @@ class ReportController
 
         $createdKlaim = null;
         $claimedCount = 0;
+        $unavailableFound = false;
 
-        DB::transaction(function () use ($request, $laporan, &$createdKlaim, &$claimedCount) {
+        DB::transaction(function () use ($request, $laporan, &$createdKlaim, &$claimedCount, &$unavailableFound) {
             foreach ($request->input('candidates') as $fndKode) {
                 $pencocokan = $laporan->pencocokan()
                     ->with('barangTemuan')
@@ -487,15 +540,34 @@ class ReportController
                 }
 
                 $bt = $pencocokan->barangTemuan;
+                if (! in_array($bt->status_simpan, ['Tersimpan', 'Dalam Klaim'], true)) {
+                    $unavailableFound = true;
+                    continue;
+                }
+
+                $alreadyWaiting = KlaimVerifikasi::where('laporan_id', $laporan->id)
+                    ->where('barang_temuan_id', $bt->id)
+                    ->where('status_verifikasi', 'menunggu')
+                    ->exists();
+                if ($alreadyWaiting) {
+                    continue;
+                }
+
                 if ($bt->status_simpan === 'Tersimpan') {
                     $bt->update(['status_simpan' => 'Dalam Klaim']);
                 }
+
+                $answerText = trim((string) $request->input("answers.{$fndKode}", ''));
+                $extrasText = trim((string) $request->input('extras', ''));
+                $combinedAnswer = $extrasText !== ''
+                    ? ($answerText !== '' ? "{$answerText}\n\nInfo tambahan: {$extrasText}" : $extrasText)
+                    : $answerText;
 
                 $createdKlaim = KlaimVerifikasi::create([
                     'kode'              => KlaimVerifikasi::generateKode(),
                     'laporan_id'        => $laporan->id,
                     'barang_temuan_id'  => $bt->id,
-                    'jawaban_rahasia'   => $request->input("answers.{$fndKode}", ''),
+                    'jawaban_rahasia'   => $combinedAnswer,
                     'nik'               => $request->input('nik') ?: $request->user()->nik,
                     'bukti_tambahan'    => $request->input('ktp_url'),
                     'status_verifikasi' => 'menunggu',
@@ -516,7 +588,9 @@ class ReportController
 
         if ($claimedCount === 0) {
             return response()->json([
-                'message' => 'Kandidat barang tidak valid atau tidak tertaut dengan laporan Anda.',
+                'message' => $unavailableFound
+                    ? 'Barang temuan sudah selesai atau diarsipkan sehingga tidak dapat diklaim.'
+                    : 'Kandidat barang tidak valid atau tidak tertaut dengan laporan Anda.',
             ], 422);
         }
 
@@ -548,7 +622,7 @@ class ReportController
 
         $laporan = LaporanBarangHilang::where('kode', $kode)
             ->where('user_id', $request->user()->id)
-            ->whereIn('status', ['bast', 'dikirim'])
+            ->where('status', 'bast')
             ->firstOrFail();
 
         $klaim = $laporan->klaim()
@@ -564,6 +638,16 @@ class ReportController
         $method = $request->input('method');
         $existingBast = BastPengambilan::where('klaim_id', $klaim->id)->latest()->first();
 
+        if ($existingBast && (
+            ! in_array($existingBast->status_bayar ?? 'pending', ['pending', 'gagal'], true)
+            || ! empty($existingBast->nomor_resi)
+            || $existingBast->waktu_serah_terima !== null
+        )) {
+            return response()->json([
+                'message' => 'Data serah terima (BAST) sudah lunas atau sedang diproses dan tidak dapat diubah.',
+            ], 422);
+        }
+
         $bastData = [
             'kode'           => $existingBast?->kode ?? BastPengambilan::generateKode(),
             'klaim_id'       => $klaim->id,
@@ -573,12 +657,16 @@ class ReportController
         $snap = null;
         $midtransMode = 'simulation';
 
-        $klaim->loadMissing(['barangTemuan.stasiunTemuan']);
+        $laporan->loadMissing(['items.kategori']);
+        $klaim->loadMissing(['barangTemuan.stasiunTemuan', 'barangTemuan.kategori']);
         $originStasiun = $klaim->barangTemuan?->stasiunTemuan ?? $laporan->stasiunKe;
 
         if ($method === 'stasiun') {
             $bastData['stasiun_ambil_id'] = $originStasiun->id;
             $bastData['kode_qr'] = $existingBast?->kode_qr ?? ('KCI-' . now()->year . '-' . str_pad($laporan->id, 3, '0', STR_PAD_LEFT));
+            if ($request->filled('name')) {
+                $bastData['recipient_name'] = trim((string) $request->input('name'));
+            }
 
             RiwayatLaporan::create([
                 'laporan_id' => $laporan->id,
@@ -586,6 +674,14 @@ class ReportController
                 'keterangan' => "Memilih ambil mandiri di Posko CS St. {$originStasiun->nama}",
             ]);
         } else {
+            $hasNonShippableReportItem = $laporan->items->contains(fn ($it) => $it->kategori && ! $it->kategori->shippable);
+            $hasNonShippableFoundItem = $klaim->barangTemuan?->kategori && ! $klaim->barangTemuan->kategori->shippable;
+
+            if ($hasNonShippableReportItem || $hasNonShippableFoundItem) {
+                return response()->json([
+                    'message' => 'Kategori barang ini tidak dapat dikirim via ekspedisi. Silakan pilih ambil langsung di Posko CS.',
+                ], 422);
+            }
             $courier = $request->input('courier', 'KAI Logistik Express');
             $company = $request->input('courier_company');
             $type = $request->input('courier_type');

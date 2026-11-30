@@ -136,6 +136,28 @@ export function WizardScreen() {
   }
 
   const checkAndSubmit = async () => {
+    const localD = findDupLocal()
+    if (localD) {
+      setDup(localD)
+      return
+    }
+    if (user && route.from && route.to && route.date && items[0]?.category) {
+      try {
+        const res = await reportApi.checkDuplicate({
+          from: route.from,
+          to: route.to,
+          date: route.date,
+          time: route.time || '',
+          category: items[0].category,
+        })
+        if (res.duplicate && res.report) {
+          setDup(res.report)
+          return
+        }
+      } catch {
+        // Proceed with submission if pre-check network request fails
+      }
+    }
     await doSubmit()
   }
 

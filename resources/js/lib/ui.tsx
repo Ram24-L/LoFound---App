@@ -11,6 +11,7 @@ import {
 } from 'react'
 import {
   AlertCircle,
+  AlertTriangle,
   Backpack,
   Banknote,
   Check,
@@ -25,6 +26,7 @@ import {
   Umbrella,
   Wallet,
   X,
+  XCircle,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -526,14 +528,15 @@ export function Dialog({
 }
 
 /* ---------- Toast ---------- */
-type ToastItem = { id: number; msg: string; action?: { label: string; run: () => void }; tone?: 'success' | 'info' }
-const ToastCtx = createContext<(msg: string, opts?: { action?: ToastItem['action']; tone?: ToastItem['tone']; duration?: number }) => void>(() => {})
+type ToastTone = 'success' | 'info' | 'warn' | 'warning' | 'danger' | 'error'
+type ToastItem = { id: number; msg: string; action?: { label: string; run: () => void }; tone?: ToastTone }
+const ToastCtx = createContext<(msg: string, opts?: { action?: ToastItem['action']; tone?: ToastTone; duration?: number }) => void>(() => {})
 export const useToast = () => useContext(ToastCtx)
 
 export function ToastProvider({ children, fixed }: { children: ReactNode; fixed?: boolean }) {
   const [toast, setToast] = useState<ToastItem | null>(null)
   const timer = useRef<number>(0)
-  const show = useCallback((msg: string, opts?: { action?: ToastItem['action']; tone?: ToastItem['tone']; duration?: number }) => {
+  const show = useCallback((msg: string, opts?: { action?: ToastItem['action']; tone?: ToastTone; duration?: number }) => {
     window.clearTimeout(timer.current)
     setToast({ id: Date.now(), msg, action: opts?.action, tone: opts?.tone ?? 'success' })
     timer.current = window.setTimeout(() => setToast(null), opts?.duration ?? 3000)
@@ -544,7 +547,13 @@ export function ToastProvider({ children, fixed }: { children: ReactNode; fixed?
       <div aria-live="polite" role="status" className={cx(fixed ? 'fixed bottom-6' : 'absolute bottom-28', 'left-1/2 z-[60] w-[calc(100%-40px)] max-w-[380px] -translate-x-1/2')}>
         {toast && (
           <div key={toast.id} className="lf-toast flex items-center gap-3 rounded-2xl bg-ink px-4 py-3 text-[13px] font-medium text-white shadow-lg">
-            <CircleCheck className={cx('size-5 shrink-0', toast.tone === 'success' ? 'text-[#7be0a6]' : 'text-accent')} aria-hidden />
+            {toast.tone === 'danger' || toast.tone === 'error' ? (
+              <XCircle className="size-5 shrink-0 text-[#ff8a95]" aria-hidden />
+            ) : toast.tone === 'warn' || toast.tone === 'warning' ? (
+              <AlertTriangle className="size-5 shrink-0 text-[#ffd166]" aria-hidden />
+            ) : (
+              <CircleCheck className={cx('size-5 shrink-0', toast.tone === 'success' ? 'text-[#7be0a6]' : 'text-accent')} aria-hidden />
+            )}
             <span className="flex-1">{toast.msg}</span>
             {toast.action && (
               <button

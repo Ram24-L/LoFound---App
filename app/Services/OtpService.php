@@ -75,9 +75,63 @@ class OtpService
         return true;
     }
 
+    public static function normalizeContact(string $contact): string
+    {
+        $trimmed = trim($contact);
+        if (filter_var($trimmed, FILTER_VALIDATE_EMAIL)) {
+            return strtolower($trimmed);
+        }
+
+        $digits = preg_replace('/\D+/', '', $trimmed) ?? '';
+        if ($digits === '') {
+            return strtolower($trimmed);
+        }
+
+        if (str_starts_with($digits, '0')) {
+            return '+62' . substr($digits, 1);
+        }
+        if (str_starts_with($digits, '62')) {
+            return '+' . $digits;
+        }
+        if (str_starts_with($digits, '8')) {
+            return '+62' . $digits;
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function phoneVariants(string $contact): array
+    {
+        $trimmed = trim($contact);
+        $digits = preg_replace('/\D+/', '', $trimmed) ?? '';
+        $variants = [$trimmed];
+
+        if ($digits !== '') {
+            $local = null;
+            if (str_starts_with($digits, '0')) {
+                $local = substr($digits, 1);
+            } elseif (str_starts_with($digits, '62')) {
+                $local = substr($digits, 2);
+            } elseif (str_starts_with($digits, '8')) {
+                $local = $digits;
+            }
+
+            if ($local !== null && $local !== '') {
+                $variants[] = '0' . $local;
+                $variants[] = '+62' . $local;
+                $variants[] = '62' . $local;
+            }
+        }
+
+        return array_values(array_unique(array_filter($variants)));
+    }
+
     private function normalize(string $contact): string
     {
-        return strtolower(trim($contact));
+        return self::normalizeContact($contact);
     }
 
     private function cacheKey(string $norm): string

@@ -183,8 +183,11 @@ export const authApi = {
     if (res.token) setTabToken('passenger', res.token)
     return res
   },
-  sendOtp: async (contact: string, purpose?: 'login' | 'register') => {
+  sendOtp: async (contact: string, purpose?: 'login' | 'register' | 'reset') => {
     return api.post<{ sent: boolean; channel?: 'email' | 'whatsapp'; live?: boolean; expires_in: number; dev_otp?: string | null }>('/api/auth/otp/send', { contact, purpose })
+  },
+  resetPassword: async (contact: string, otp: string, password: string, password_confirmation: string) => {
+    return api.post<{ message: string }>('/api/auth/reset-password', { contact, otp, password, password_confirmation })
   },
   logout: async () => {
     try {
@@ -275,7 +278,9 @@ export const reportApi = {
     api.post<{ report: Report }>('/api/reports/merge', { ids }),
   candidates: (kode: string) =>
     api.get<Array<{ id: string; cat: string; desc: string; found: string; posko: string; match: 'Tinggi' | 'Sedang' | 'Rendah' }>>(`/api/reports/${kode}/candidates`),
-  claim: (kode: string, data: { candidates: string[]; answers: Record<string, string>; nik?: string; ktp_url?: string }) =>
+  rejectCandidates: (kode: string) =>
+    api.post<{ report: Report }>(`/api/reports/${kode}/reject-candidates`),
+  claim: (kode: string, data: { candidates: string[]; answers: Record<string, string>; nik?: string; ktp_url?: string; extras?: string }) =>
     api.post<{ report: Report }>(`/api/reports/${kode}/claim`, data),
   bast: (kode: string, data: Record<string, unknown>) =>
     api.post<{
@@ -394,7 +399,7 @@ export const staffApi = {
   admin: {
     users: () => api.get<any[]>('/api/staff/admin/users'),
     storeUser: (data: { name: string; email: string; role: string; station?: string }) =>
-      api.post<{ user: any }>('/api/staff/admin/users', data),
+      api.post<{ user: any; temporary_password?: string | null }>('/api/staff/admin/users', data),
     updateUser: (id: number, data: { name?: string; station?: string; active?: boolean }) =>
       api.patch<{ ok: boolean }>(`/api/staff/admin/users/${id}`, data),
     categories: () => api.get<any[]>('/api/staff/admin/categories'),
