@@ -155,6 +155,18 @@ class DatabaseSeeder extends Seeder
             'role'     => 'penumpang',
         ]);
 
+        // Akun dummy penumpang sederhana untuk demo/testing
+        User::firstOrCreate(
+            ['email' => 'user@gmail.com'],
+            [
+                'name'     => 'Penumpang Demo',
+                'phone'    => '081200000001',
+                'password' => $password,
+                'role'     => 'penumpang',
+                'active'   => true,
+            ]
+        );
+
         // Staff users (from STAFF_USERS in data.ts + role-based emails)
         $staffData = [
             ['name' => 'Rina Kurniasih',  'email' => 'rina.k@kci.id',          'role' => 'cs',              'station' => 'Jakarta Kota'],
